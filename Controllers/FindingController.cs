@@ -83,7 +83,44 @@ public class FindingController(AppDbContext db) : ControllerBase
             .ToPagedResultAsync(pageNumber, pageSize);
 
         Response.SetPaginationHeaders(pagedResult, pageNumber, pageSize);
-        return Ok(new { total = pagedResult.TotalCount, data = pagedResult.Data.Select(MapToResponseDto).ToList() });
+        var data = pagedResult.Data.Select(f => new
+        {
+            f.Id,
+            f.SessionId,
+            Session = (object?)null,
+            f.ChecklistItemId,
+            f.ReporterName,
+            f.ReporterId,
+            Reporter = f.Reporter is null ? null : new
+            {
+                f.Reporter.Id,
+                f.Reporter.FullName,
+                f.Reporter.Email,
+                f.Reporter.Role,
+                f.Reporter.Status,
+                f.Reporter.EmailVerified,
+                f.Reporter.ProfilePhotoUrl,
+                f.Reporter.CreatedAt
+            },
+            f.Title,
+            f.Department,
+            f.CategoryId,
+            Category = (object?)null,
+            CategoryName = f.Category?.Name,
+            f.Description,
+            f.ClauseRef,
+            f.FoundAt,
+            FoundAtFormatted = DateHelper.FormatDate(f.FoundAt),
+            f.Status,
+            Capa = (object?)null,
+            Evidences = (object?)null
+        }).ToList();
+
+        return Ok(new
+        {
+            total = pagedResult.TotalCount,
+            data
+        });
     }
 
     [HttpGet("by-session/{sessionId:guid}")]
