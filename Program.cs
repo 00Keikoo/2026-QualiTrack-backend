@@ -32,13 +32,45 @@ if (!string.IsNullOrEmpty(oauthPw))
     builder.Configuration["Email:Password"] = oauthPw;
 }
 
+// Override connection string dari environment variable
+var postgresDb = Environment.GetEnvironmentVariable("POSTGRES_DB");
+var postgresUser = Environment.GetEnvironmentVariable("POSTGRES_USER");
+var postgresPassword = Environment.GetEnvironmentVariable("POSTGRES_PASSWORD");
+var postgresHost = Environment.GetEnvironmentVariable("POSTGRES_HOST");
+var postgresPort = Environment.GetEnvironmentVariable("POSTGRES_PORT");
+
+if (!string.IsNullOrEmpty(postgresDb) && !string.IsNullOrEmpty(postgresUser)
+&& !string.IsNullOrEmpty(postgresPassword))
+{
+    var connectionBuilder = new Npgsql.NpgsqlConnectionStringBuilder(builder.Configuration.GetConnectionString("Supabase"))
+    {
+        Database = postgresDb,
+        Username = postgresUser,
+        Password = postgresPassword
+    };
+    if (!string.IsNullOrWhiteSpace(postgresHost))
+        connectionBuilder.Host = postgresHost;
+    if (!string.IsNullOrWhiteSpace(postgresPort))
+    {
+        if (!int.TryParse(postgresPort, out var port) || port is < 1 or > 65535)
+            throw new InvalidOperationException("POSTGRES_PORT harus berupa angka antara 1 dan 65535.");
+        connectionBuilder.Port = port;
+    }
+    builder.Configuration["ConnectionStrings:Supabase"] = connectionBuilder.ConnectionString;
+
+}
+
 //DATABASE
 var connectionString = builder.Configuration.GetConnectionString("Supabase")
     ?? throw new InvalidOperationException("Connection string 'Supabase' not found.");
 
 builder.Services.AddDbContext<AppDbContext>(opt =>
-    opt.UseNpgsql(connectionString)
-       .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.PendingModelChangesWarning)));
+    opt.UseNpgsql(connectionString, npgsqlOptions =>
+    {
+        npgsqlOptions.CommandTimeout(30);
+        npgsqlOptions.EnableRetryOnFailure(3);
+    })
+    .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.PendingModelChangesWarning)));
 
 // JWT AUTH
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -58,7 +90,20 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     });
 
 builder.Services.AddAuthorization();
+
 builder.Services.AddMemoryCache();
+
+// Response Compression for faster network transfer
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+    options.Providers.Add<Microsoft.AspNetCore.ResponseCompression.GzipCompressionProvider>();
+});
+
+builder.Services.Configure<Microsoft.AspNetCore.ResponseCompression.GzipCompressionProviderOptions>(options =>
+{
+    options.Level = System.IO.Compression.CompressionLevel.Fastest;
+});
 
 builder.Services.AddCors(options =>
 {
@@ -70,6 +115,7 @@ builder.Services.AddCors(options =>
             "https://www.qualitrack.my.id")
               .AllowAnyHeader()
               .AllowAnyMethod()
+              .WithExposedHeaders("X-Total-Count", "X-Total-Pages", "X-Current-Page", "X-Page-Size")
               .AllowCredentials();
     });
 });
@@ -143,6 +189,7 @@ using (var scope = app.Services.CreateScope())
     Console.WriteLine("MigrateAsync done");
 
     await DbSeeder.SeedAsync(db);
+
 }
 
 if (app.Environment.IsDevelopment())
@@ -161,6 +208,7 @@ app.UseStaticFiles(new StaticFileOptions
 });
 
 app.UseStaticFiles();
+app.UseResponseCompression();
 app.UseCors("AllowFrontend");
 
 // Stopwatch middleware

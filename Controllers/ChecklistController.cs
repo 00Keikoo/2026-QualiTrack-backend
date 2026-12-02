@@ -20,7 +20,9 @@ public class ChecklistController(AppDbContext db) : ControllerBase
     public async Task<IActionResult> GetAll(
         [FromQuery] Guid? isoStandardId,
         [FromQuery] Guid? departmentId,
-        [FromQuery] bool? isSystemTemplate)
+        [FromQuery] bool? isSystemTemplate,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
         var query = db.Checklists
             .AsNoTracking()
@@ -38,8 +40,9 @@ public class ChecklistController(AppDbContext db) : ControllerBase
         if (isSystemTemplate.HasValue)
             query = query.Where(c => c.IsSystemTemplate == isSystemTemplate.Value);
 
-        var templates = await query
+        var pagedResult = await query
             .OrderBy(c => c.Title)
+            .ThenBy(c => c.Id)
             .Select(c => new ChecklistTemplateListDto
             {
                 Id = c.Id,
@@ -52,12 +55,13 @@ public class ChecklistController(AppDbContext db) : ControllerBase
                 ItemCount = c.Items.Count,
                 CreatedAt = c.CreatedAt
             })
-            .ToListAsync();
+            .ToPagedResultAsync(pageNumber, pageSize);
 
-        foreach (var template in templates)
+        foreach (var template in pagedResult.Data)
             template.CreatedAtFormatted = DateHelper.FormatDateTime(template.CreatedAt);
 
-        return Ok(templates);
+        Response.SetPaginationHeaders(pagedResult, pageNumber, pageSize);
+        return Ok(pagedResult.Data);
     }
 
     [HttpGet("{id:guid}")]
@@ -299,30 +303,34 @@ public class ChecklistController(AppDbContext db) : ControllerBase
     }
 
     [HttpGet("{id:guid}/items")]
-    public async Task<IActionResult> GetItems(Guid id)
+    public async Task<IActionResult> GetItems(
+        Guid id,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
         var checklist = await db.Checklists
             .AsNoTracking()
-            .Include(c => c.Items.OrderBy(i => i.OrderIndex))
+            .Select(c => new { c.Id, c.Title, c.IsSystemTemplate })
             .FirstOrDefaultAsync(c => c.Id == id);
 
         if (checklist is null)
             return NotFound(new { message = "Checklist template tidak ditemukan" });
+
+        var items = await db.ChecklistItems
+            .AsNoTracking()
+            .Where(i => i.ChecklistId == id)
+            .OrderBy(i => i.OrderIndex)
+            .ThenBy(i => i.Id)
+            .Select(i => new { i.Id, i.Question, i.Description, i.ClauseRef, i.OrderIndex })
+            .ToPagedResultAsync(pageNumber, pageSize);
 
         return Ok(new
         {
             checklistId = checklist.Id,
             title = checklist.Title,
             isSystemTemplate = checklist.IsSystemTemplate,
-            totalItems = checklist.Items.Count,
-            items = checklist.Items.Select(i => new
-            {
-                i.Id,
-                i.Question,
-                i.Description,
-                i.ClauseRef,
-                i.OrderIndex
-            })
+            totalItems = items.TotalCount,
+            items = items.Data
         });
     }
 }

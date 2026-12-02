@@ -23,7 +23,9 @@ public class FindingController(AppDbContext db) : ControllerBase
         [FromQuery] string? status,
         [FromQuery] string? categoryName,
         [FromQuery] DateTime? from,
-        [FromQuery] DateTime? to)
+        [FromQuery] DateTime? to,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
         // Terima nilai enum ("Open", "InProgress", "Closed") sekaligus alias yang
         // lebih ramah klien ("In Progress", "in_progress", "open").
@@ -32,6 +34,7 @@ public class FindingController(AppDbContext db) : ControllerBase
             return BadRequest(new { message = "Status tidak valid. Gunakan Open, InProgress, atau Closed." });
 
         var query = db.Findings
+            .AsNoTracking()
             .Include(f => f.Category)
             .Include(f => f.Reporter)
             .AsQueryable();
@@ -41,12 +44,13 @@ public class FindingController(AppDbContext db) : ControllerBase
         if (from.HasValue) query = query.Where(f => f.FoundAt >= from.Value);
         if (to.HasValue) query = query.Where(f => f.FoundAt <= to.Value);
 
-        var findings = await query
+        var pagedFindings = await query
             .OrderByDescending(f => f.FoundAt)
-            .ToListAsync();
-        var result = findings.Select(MapToResponseDto).ToList();
+            .ThenBy(f => f.Id)
+            .ToPagedResultAsync(pageNumber, pageSize);
 
-        return Ok(result);
+        Response.SetPaginationHeaders(pagedFindings, pageNumber, pageSize);
+        return Ok(pagedFindings.Data.Select(MapToResponseDto).ToList());
     }
 
     [HttpGet("{id}")]
@@ -65,38 +69,38 @@ public class FindingController(AppDbContext db) : ControllerBase
 
     [HttpGet("without-capa")]
     [Authorize(Roles = "Admin,QualityManager,AuditorInternal,Auditee")]
-    public async Task<IActionResult> GetWithoutCapa()
+    public async Task<IActionResult> GetWithoutCapa(
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
-        var findingsWithCapa = await db.CAPAs.Select(c => c.FindingId).ToListAsync();
-        var findings = await db.Findings
+        var pagedResult = await db.Findings
+            .AsNoTracking()
             .Include(f => f.Category)
             .Include(f => f.Reporter)
-            .Where(f => !findingsWithCapa.Contains(f.Id))
+            .Where(f => !db.CAPAs.Any(c => c.FindingId == f.Id))
             .OrderByDescending(f => f.FoundAt)
-            .ToListAsync();
-        // Gunakan DTO yang sama dengan endpoint list lain supaya bentuk response
-        // (termasuk FoundAtFormatted) konsisten.
-        var result = findings.Select(MapToResponseDto).ToList();
-        return Ok(new { total = result.Count, data = result });
+            .ThenBy(f => f.Id)
+            .ToPagedResultAsync(pageNumber, pageSize);
+
+        return Ok(new { total = pagedResult.TotalCount, data = pagedResult.Data.Select(MapToResponseDto).ToList() });
     }
 
     [HttpGet("by-session/{sessionId:guid}")]
     [Authorize(Roles = "Admin,QualityManager,AuditorInternal")]
-    public async Task<IActionResult> GetBySession(Guid sessionId)
+    public async Task<IActionResult> GetBySession(
+        Guid sessionId,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
-        var findings = await db.Findings
+        var pagedResult = await db.Findings
+            .AsNoTracking()
             .Include(f => f.Category)
             .Include(f => f.Reporter)
             .Where(f => f.SessionId == sessionId)
-            .ToListAsync();
+            .OrderBy(f => f.Id)
+            .ToPagedResultAsync(pageNumber, pageSize);
 
-        var result = findings.Select(MapToResponseDto).ToList();
-
-        return Ok(new
-        {
-            total = result.Count,
-            data = result
-        });
+        return Ok(new { total = pagedResult.TotalCount, data = pagedResult.Data.Select(MapToResponseDto).ToList() });
     }
 
     [HttpPost]

@@ -71,6 +71,36 @@ docker compose up -d --build
 
 ## API Endpoints
 
+Endpoint daftar yang mendukung pagination menerima `pageNumber` (mulai dari 1) dan
+`pageSize` (1 sampai 100). Pagination hanya aktif jika salah satu parameter
+dikirim. Tanpa parameter, jumlah data dan bentuk JSON tetap seperti sebelumnya.
+Endpoint `profile/recent-activity` tetap memakai batas bawaan `limit=10`
+ketika pagination tidak diminta.
+Saat pagination aktif, field `total` pada respons berbentuk `{ total, data }`
+berisi jumlah seluruh data yang cocok dengan filter, sementara `data` berisi
+halaman yang diminta. Endpoint yang semula mengembalikan array tetap
+mengembalikan array; ketika pagination diminta, jumlah total dan informasi
+halaman tersedia di header `X-Total-Count`, `X-Total-Pages`,
+`X-Current-Page`, dan `X-Page-Size`.
+
+Jika `dotnet run` gagal dengan PostgreSQL `28P01`, cocokkan kredensial di `.env`
+atau `ConnectionStrings__Supabase` dengan akun pada database yang sedang
+berjalan. PostgreSQL dalam Docker memakai volume persisten; mengganti
+`POSTGRES_PASSWORD` di Compose saja tidak mengganti sandi akun yang sudah ada.
+
+Untuk menjalankan API di host sambil memakai PostgreSQL Compose, buka port
+database hanya di localhost dengan override lokal:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.local.yml up -d db
+```
+
+Jalankan `dotnet run`. Port `5434` diatur hanya untuk profil lokal di
+`Properties/launchSettings.json`; `.env` dan konfigurasi Docker di VPS tidak
+perlu diubah. Perintah Compose tersebut dapat me-recreate container database
+yang sedang berjalan; pastikan waktu restart sesuai sebelum menjalankannya.
+`POSTGRES_HOST` juga tersedia jika database host berbeda dari `localhost`.
+
 Base URL: `https://be.qualitrack.labs.it.pens.ac.id`
 
 Auth header: `Authorization: Bearer {token}`

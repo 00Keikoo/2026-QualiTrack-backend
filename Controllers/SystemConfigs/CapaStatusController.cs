@@ -19,7 +19,10 @@ public class CapaStatusController(AppDbContext db) : ControllerBase
 
     [HttpGet]
     [Authorize(Roles = "Admin, QualityManager, AuditorInternal, Auditee")]
-    public async Task<IActionResult> GetCapaStatuses([FromQuery] bool includeInactive = false)
+    public async Task<IActionResult> GetCapaStatuses(
+        [FromQuery] bool includeInactive = false,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
         var showAll = includeInactive && User.IsInRole(UserRoles.Admin);
 
@@ -34,6 +37,7 @@ public class CapaStatusController(AppDbContext db) : ControllerBase
 
         var statuses = await query
             .OrderBy(s => s.OrderIndex)
+            .ThenBy(s => s.Id)
             .Select(s => new CapaStatusResponseDto
             {
                 Id = s.Id,
@@ -46,12 +50,13 @@ public class CapaStatusController(AppDbContext db) : ControllerBase
                 UsageCount = s.Capas.Count,
                 CreatedAt = s.CreatedAt
             })
-            .ToListAsync();
+            .ToPagedResultAsync(pageNumber, pageSize);
 
-        foreach (var status in statuses)
+        foreach (var status in statuses.Data)
             status.CreatedAtFormatted = DateHelper.FormatDateTime(status.CreatedAt);
 
-        return Ok(statuses);
+        Response.SetPaginationHeaders(statuses, pageNumber, pageSize);
+        return Ok(statuses.Data);
     }
 
     [HttpPost]

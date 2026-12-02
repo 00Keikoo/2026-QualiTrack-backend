@@ -147,16 +147,19 @@ public class SpcController(AppDbContext db) : ControllerBase
     }
 
     [HttpGet("list-units")]
-    public async Task<IActionResult> GetActiveUnits()
+    public async Task<IActionResult> GetActiveUnits(
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
         // Hanya ambil unit yang aktif untuk ditampilkan di dropdown
         var units = await db.SpcUnits
             .Where(u => u.IsActive)
             .OrderBy(u => u.Name)
+            .ThenBy(u => u.Id)
             .Select(u => new { u.Id, u.Name, u.Symbol })
-            .ToListAsync();
+            .ToPagedResultAsync(pageNumber, pageSize);
 
-        return Ok(new { total = units.Count, data = units });
+        return Ok(new { total = units.TotalCount, data = units.Data });
     }
 
     //GET /api/spc/history?period=3m&productName=xxx
@@ -164,7 +167,9 @@ public class SpcController(AppDbContext db) : ControllerBase
     public async Task<IActionResult> GetHistory(
         [FromQuery] string period = "3m",
         [FromQuery] string? productName = null,
-        [FromQuery] string? status = null)
+        [FromQuery] string? status = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
         var now = DateTime.UtcNow;
         var startDate = period switch
@@ -188,6 +193,7 @@ public class SpcController(AppDbContext db) : ControllerBase
 
         var data = await query
             .OrderByDescending(s => s.AnalyzedAt)
+            .ThenBy(s => s.Id)
             .Select(s => new SpcHistoryDto
             {
                 Id = s.Id,
@@ -199,9 +205,9 @@ public class SpcController(AppDbContext db) : ControllerBase
                 IsStable = s.IsStable,
                 AnalyzedAt = s.AnalyzedAt
             })
-            .ToListAsync();
+            .ToPagedResultAsync(pageNumber, pageSize);
 
-        foreach (var item in data)
+        foreach (var item in data.Data)
             item.AnalyzedAtFormatted = DateHelper.FormatDateTime(item.AnalyzedAt);
 
         return Ok(new
@@ -209,8 +215,8 @@ public class SpcController(AppDbContext db) : ControllerBase
             period,
             startDate,
             endDate = now,
-            total = data.Count,
-            data
+            total = data.TotalCount,
+            data = data.Data
         });
     }
 

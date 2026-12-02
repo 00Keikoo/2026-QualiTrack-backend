@@ -11,10 +11,13 @@ public class RecentActivityService(AppDbContext db) : IRecentActivityService
 
     private static readonly TimeZoneInfo WibTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Jakarta");
     
-    public async Task<List<RecentActivityDto>> GetUserRecentActivityAsync(Guid userId, int limit = 10)
+    public async Task<List<RecentActivityDto>> GetUserRecentActivityAsync(Guid userId, int limit = 10, int offset = 0)
     {
+        var take = checked(offset + limit);
         var capaActions = await db.CAPAActions
             .Where(a => a.DoneById == userId)
+            .OrderByDescending(a => a.DoneAt)
+            .Take(take)
             .Select(a => new RecentActivityDto
             {
                 ActivityType = "CapaAction",
@@ -26,6 +29,8 @@ public class RecentActivityService(AppDbContext db) : IRecentActivityService
 
         var verifications = await db.CloseOutVerifications
             .Where(v => v.VerifiedById == userId)
+            .OrderByDescending(v => v.VerifiedAt)
+            .Take(take)
             .Select(v => new RecentActivityDto
             {
                 ActivityType = "CapaVerified",
@@ -39,6 +44,8 @@ public class RecentActivityService(AppDbContext db) : IRecentActivityService
 
         var reportedFindings = await db.Findings
             .Where(f => f.ReporterId == userId)
+            .OrderByDescending(f => f.FoundAt)
+            .Take(take)
             .Select(f => new RecentActivityDto
             {
                 ActivityType = "FindingReported",
@@ -49,10 +56,11 @@ public class RecentActivityService(AppDbContext db) : IRecentActivityService
             .ToListAsync();
 
         var completedAudits = await db.AuditSessions
-            .Include(s => s.Schedule)
             .Where(s => s.Schedule.AuditorId == userId
                 && s.Status == AuditSessionStatus.Completed
                 && s.CompletedAt.HasValue)
+            .OrderByDescending(s => s.CompletedAt)
+            .Take(take)
             .Select(s => new RecentActivityDto
             {
                 ActivityType = "AuditCompleted",
@@ -67,6 +75,7 @@ public class RecentActivityService(AppDbContext db) : IRecentActivityService
             .Concat(reportedFindings)
             .Concat(completedAudits)
             .OrderByDescending(a => a.Timestamp)
+            .Skip(offset)
             .Take(limit)
             .ToList();
 
@@ -81,4 +90,11 @@ public class RecentActivityService(AppDbContext db) : IRecentActivityService
 
         return result;
     }
+
+    public async Task<int> CountUserRecentActivityAsync(Guid userId) =>
+        await db.CAPAActions.CountAsync(a => a.DoneById == userId)
+        + await db.CloseOutVerifications.CountAsync(v => v.VerifiedById == userId)
+        + await db.Findings.CountAsync(f => f.ReporterId == userId)
+        + await db.AuditSessions.CountAsync(s => s.Schedule.AuditorId == userId
+            && s.Status == AuditSessionStatus.Completed && s.CompletedAt.HasValue);
 }

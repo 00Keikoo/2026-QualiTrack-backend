@@ -54,47 +54,54 @@ public class DashboardController(AppDbContext db, IMemoryCache cache) : Controll
     public async Task<IActionResult> GetComplianceScore([FromQuery] int? year)
     {
         var targetYear = year ?? DateTime.UtcNow.Year;
+        if (targetYear is < 1 or >= 9999)
+            return BadRequest(new { message = "Tahun tidak valid" });
+        var yearStart = new DateTime(targetYear, 1, 1);
+        var yearEnd = yearStart.AddYears(1);
+        var cacheKey = $"compliance_score_{targetYear}";
 
-        var sessions = await db.AuditSessions
-            .Where(s => s.Status == AuditSessionStatus.Completed
-                     && s.Schedule != null
-                     && s.Schedule.ScheduledDate.Year == targetYear)
-            .Include(s => s.Schedule)
-            .Include(s => s.Responses)
-            .ToListAsync();
+        if (!cache.TryGetValue(cacheKey, out object? cachedResult))
+        {
+            // Optimized: Projection instead of Include, computed in database
+            var sessions = await db.AuditSessions
+                .AsNoTracking()
+                .Where(s => s.Status == AuditSessionStatus.Completed
+                         && s.Schedule.ScheduledDate >= yearStart
+                         && s.Schedule.ScheduledDate < yearEnd)
+                .Select(s => new
+                {
+                    Department = s.Schedule.Department,
+                    Month = s.Schedule.ScheduledDate.Month,
+                    TotalResponses = s.Responses.Count,
+                    ConformResponses = s.Responses.Count(r => r.Answer == ResponseAnswer.Conform)
+                })
+                .ToListAsync();
 
-        if (!sessions.Any())
-            return Ok(new { message = "Belum ada audit yang selesai", data = new List<object>() });
+            if (!sessions.Any())
+                return Ok(new { message = "Belum ada audit yang selesai", data = new List<object>() });
 
             var scorePerDepartment = sessions
-                .Where(s => s.Schedule != null && s.Responses.Any())
-                .GroupBy(s => s.Schedule.Department)
+                .Where(s => s.TotalResponses > 0)
+                .GroupBy(s => s.Department)
                 .Select(g =>
                 {
-                    var totalResponses = g.Sum(s => s.Responses.Count);
-                    var conformResponses = g.Sum(s => s.Responses
-                        .Count(r => r.Answer == ResponseAnswer.Conform));
+                    var totalResponses = g.Sum(s => s.TotalResponses);
+                    var conformResponses = g.Sum(s => s.ConformResponses);
 
                     var score = totalResponses > 0
                         ? Math.Round((double)conformResponses / totalResponses * 100, 1)
-                : 0;
+                        : 0;
 
                     var monthlyBreakdown = g
-                        .GroupBy(s => s.Schedule.ScheduledDate.Month)
-                        .Select(mg =>
+                        .GroupBy(s => s.Month)
+                        .Select(mg => new
                         {
-                            var mTotal = mg.Sum(s => s.Responses.Count);
-                            var mConform = mg.Sum(s => s.Responses
-                                .Count(r => r.Answer == ResponseAnswer.Conform));
-                            return new
-                            {
-                                month = mg.Key,
-                                score = mTotal > 0
-                                    ? Math.Round((double)mConform / mTotal * 100, 1)
-                                    : 0,
-                                totalResponses = mTotal,
-                                conformResponses = mConform
-                            };
+                            month = mg.Key,
+                            score = mg.Sum(s => s.TotalResponses) > 0
+                                ? Math.Round((double)mg.Sum(s => s.ConformResponses) / mg.Sum(s => s.TotalResponses) * 100, 1)
+                                : 0,
+                            totalResponses = mg.Sum(s => s.TotalResponses),
+                            conformResponses = mg.Sum(s => s.ConformResponses)
                         })
                         .OrderBy(x => x.month)
                         .ToList();
@@ -118,11 +125,14 @@ public class DashboardController(AppDbContext db, IMemoryCache cache) : Controll
                 ? Math.Round((double)conformAll / totalAll * 100, 1)
                 : 0;
 
-        return Ok(new
-        {
-            overallScore,
-            data = scorePerDepartment
-        });
+            cachedResult = new { overallScore, data = scorePerDepartment };
+
+            var cacheOptions = new MemoryCacheEntryOptions()
+                .SetAbsoluteExpiration(TimeSpan.FromMinutes(10));
+            cache.Set(cacheKey, cachedResult, cacheOptions);
+        }
+
+        return Ok(cachedResult);
     }
 
     [HttpGet("audit-schedule")]
@@ -133,37 +143,59 @@ public class DashboardController(AppDbContext db, IMemoryCache cache) : Controll
     {
         var targetMonth = month ?? DateTime.UtcNow.Month;
         var targetYear = year ?? DateTime.UtcNow.Year;
+        if (targetYear is < 1 or > 9999 || targetMonth is < 1 or > 12 || (targetYear == 9999 && targetMonth == 12))
+            return BadRequest(new { message = "Bulan atau tahun tidak valid" });
+        var monthStart = new DateTime(targetYear, targetMonth, 1);
+        var monthEnd = monthStart.AddMonths(1);
+        var cacheKey = $"audit_schedule_{targetYear}_{targetMonth}";
 
-        var schedules = await db.AuditSchedules
-            .Include(s => s.AuditPlan)
-            .Where(s => s.ScheduledDate.Month == targetMonth
-                    && s.ScheduledDate.Year == targetYear)
-            .OrderBy(s => s.ScheduledDate)
-            .ToListAsync();
-
-        var result = schedules
-            .GroupBy(s => s.ScheduledDate.Day)
-            .Select(g => new
-            {
-                day = g.Key,
-                dateFormatted = DateHelper.FormatDate(targetYear, targetMonth, g.Key),
-                departments = g.Select(s => new
-                {
-                    department = s.Department,
-                    scheduleId = s.Id,
-                    planTitle = s.AuditPlan?.Title,
-                    standard = s.AuditPlan?.Standard
-                }).ToList()
-            })
-            .OrderBy(x => x.day)
-            .ToList();
-
-        return Ok(new
+        if (!cache.TryGetValue(cacheKey, out object? cachedSchedule))
         {
-            month = targetMonth,
-            year = targetYear,
-            data = result
-        });
+            var schedules = await db.AuditSchedules
+                .AsNoTracking()
+                .Where(s => s.ScheduledDate >= monthStart
+                        && s.ScheduledDate < monthEnd)
+                .OrderBy(s => s.ScheduledDate)
+                .Select(s => new
+                {
+                    s.Id,
+                    s.ScheduledDate,
+                    s.Department,
+                    AuditPlanTitle = s.AuditPlan.Title,
+                    AuditPlanStandard = s.AuditPlan.Standard
+                })
+                .ToListAsync();
+
+            var grouped = schedules
+                .GroupBy(s => s.ScheduledDate.Day)
+                .Select(g => new
+                {
+                    day = g.Key,
+                    dateFormatted = DateHelper.FormatDate(targetYear, targetMonth, g.Key),
+                    departments = g.Select(s => new
+                    {
+                        department = s.Department,
+                        scheduleId = s.Id,
+                        planTitle = s.AuditPlanTitle,
+                        standard = s.AuditPlanStandard
+                    }).ToList()
+                })
+                .OrderBy(x => x.day)
+                .ToList();
+
+            cachedSchedule = new
+            {
+                month = targetMonth,
+                year = targetYear,
+                data = grouped
+            };
+
+            var cacheOptions = new MemoryCacheEntryOptions()
+                .SetAbsoluteExpiration(TimeSpan.FromMinutes(15));
+            cache.Set(cacheKey, cachedSchedule, cacheOptions);
+        }
+
+        return Ok(cachedSchedule);
     }
 
     [HttpGet("monthly-report")]
@@ -174,39 +206,51 @@ public class DashboardController(AppDbContext db, IMemoryCache cache) : Controll
     {
         var targetMonth = month ?? DateTime.UtcNow.Month;
         var targetYear = year ?? DateTime.UtcNow.Year;
+        if (targetYear is < 1 or > 9999 || targetMonth is < 1 or > 12 || (targetYear == 9999 && targetMonth == 12))
+            return BadRequest(new { message = "Bulan atau tahun tidak valid" });
+        var monthStart = new DateTime(targetYear, targetMonth, 1);
+        var monthEnd = monthStart.AddMonths(1);
 
         var schedulesQuery = db.AuditSchedules
-            .Where(s => s.ScheduledDate.Month == targetMonth
-                && s.ScheduledDate.Year == targetYear);
+            .AsNoTracking()
+            .Where(s => s.ScheduledDate >= monthStart && s.ScheduledDate < monthEnd);
 
         var schedules = await schedulesQuery
-            .Include(s => s.AuditPlan)
             .Include(s => s.Auditor)
             .ToListAsync();
 
-        var scheduleIds = await schedulesQuery.Select(s => s.Id).ToListAsync();
+        var scheduleIds = schedules.Select(s => s.Id).ToArray();
 
         var sessions = await db.AuditSessions
             .Where(s => scheduleIds.Contains(s.ScheduleId))
-            .Include(s => s.Responses)
+            .Select(s => new
+            {
+                s.Id,
+                s.ScheduleId,
+                s.Status,
+                TotalResponses = s.Responses.Count,
+                ConformResponses = s.Responses.Count(r => r.Answer == ResponseAnswer.Conform)
+            })
             .ToListAsync();
 
-        var sessionIds = sessions.Select(s => s.Id).ToList();
+        var sessionIds = sessions.Select(s => s.Id).ToArray();
         var findings = await db.Findings
-            .Include(f => f.Category)
             .Where(f => f.SessionId.HasValue && sessionIds.Contains(f.SessionId.Value))
-            .Include(f => f.Category)
+            .Select(f => new { f.Id, f.SessionId, CategoryName = f.Category!.Name })
             .ToListAsync();
 
-        var findingIds = findings.Select(f => f.Id).ToList();
+        var findingIds = findings.Select(f => f.Id).ToArray();
         var capas = await db.CAPAs
             .Where(c => findingIds.Contains(c.FindingId))
-            .Include(c => c.Status)
+            .Select(c => new { c.Id, c.Deadline, IsTerminal = c.Status!.IsTerminal })
             .ToListAsync();
+        var sessionBySchedule = sessions
+            .GroupBy(s => s.ScheduleId)
+            .ToDictionary(g => g.Key, g => g.First());
+        var findingsBySession = findings.ToLookup(f => f.SessionId);
 
-        var totalResponses = sessions.Sum(s => s.Responses.Count);
-        var conformResponses = sessions.Sum(s => s.Responses
-            .Count(r => r.Answer == ResponseAnswer.Conform));
+        var totalResponses = sessions.Sum(s => s.TotalResponses);
+        var conformResponses = sessions.Sum(s => s.ConformResponses);
         var complianceScore = totalResponses > 0
             ? Math.Round((double)conformResponses / totalResponses * 100, 1)
             : 0;
@@ -229,15 +273,15 @@ public class DashboardController(AppDbContext db, IMemoryCache cache) : Controll
                 complianceScore,
                 totalFindings = findings.Count,
                 totalCapa = capas.Count,
-                capaOpen = capas.Count(c => !c.Status!.IsTerminal),
-                capaOverdue = capas.Count(c => c.Deadline < today && !c.Status!.IsTerminal)
+                capaOpen = capas.Count(c => !c.IsTerminal),
+                capaOverdue = capas.Count(c => c.Deadline < today && !c.IsTerminal)
             },
             schedules = schedules.Select(s =>
             {
-                var session = sessions.FirstOrDefault(ses => ses.ScheduleId == s.Id);
+                var session = sessionBySchedule.GetValueOrDefault(s.Id);
                 var sessionFindings = session != null
-                    ? findings.Where(f => f.SessionId == session.Id).ToList()
-                    : new List<Finding>();
+                    ? findingsBySession[session.Id].ToList()
+                    : [];
 
                 return new
                 {
@@ -250,9 +294,9 @@ public class DashboardController(AppDbContext db, IMemoryCache cache) : Controll
                     status = session == null ? "NotStarted" : session.Status.ToString(),
                     sessionId = session?.Id,
                     totalFindings = sessionFindings.Count,
-                    majorNC = sessionFindings.Count(f => f.Category!.Name == DefaultCategories.Major),
-                    minorNC = sessionFindings.Count(f => f.Category!.Name == DefaultCategories.Minor),
-                    observation = sessionFindings.Count(f => f.Category!.Name == DefaultCategories.Observation)
+                    majorNC = sessionFindings.Count(f => f.CategoryName == DefaultCategories.Major),
+                    minorNC = sessionFindings.Count(f => f.CategoryName == DefaultCategories.Minor),
+                    observation = sessionFindings.Count(f => f.CategoryName == DefaultCategories.Observation)
                 };
             })
         });

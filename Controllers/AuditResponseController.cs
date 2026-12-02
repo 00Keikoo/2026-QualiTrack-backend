@@ -5,6 +5,7 @@ using System.Security.Claims;
 using QualiTrack.Data;
 using QualiTrack.DTOs;
 using QualiTrack.Filters;
+using QualiTrack.Helpers;
 using QualiTrack.Models;
 
 namespace QualiTrack.Controllers;
@@ -125,17 +126,22 @@ public class AuditResponseController : ControllerBase
     // GET /api/audit-responses/by-session/{sessionId}
     [HttpGet("by-session/{sessionId:guid}")]
     [Authorize(Roles = "Admin,QualityManager,AuditorInternal,Auditee")]
-    public async Task<IActionResult> GetBySession(Guid sessionId)
+    public async Task<IActionResult> GetBySession(
+        Guid sessionId,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
         var responses = await _db.AuditResponses
+            .AsNoTracking()
             .Include(r => r.ChecklistItem)
             .Where(r => r.SessionId == sessionId)
-            .ToListAsync();
+            .OrderBy(r => r.Id)
+            .ToPagedResultAsync(pageNumber, pageSize);
 
         return Ok(new
         {
-            total = responses.Count,
-            data = responses.Select(r => new
+            total = responses.TotalCount,
+            data = responses.Data.Select(r => new
             {
                 id = r.Id,
                 checklistItemId = r.ChecklistItemId,

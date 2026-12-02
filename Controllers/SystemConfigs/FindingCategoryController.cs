@@ -17,12 +17,15 @@ public class FindingCategoryController(AppDbContext db) : ControllerBase
 
     [HttpGet]
     [Authorize(Roles = "Admin, QualityManager, AuditorInternal, Auditee")]
-    public async Task<IActionResult> GetFindingCategories()
+    public async Task<IActionResult> GetFindingCategories(
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
         var categories = await _db.FindingCategories
             .Where(c => c.IsActive)
             .AsNoTracking()
             .OrderBy(c => c.Severity)
+            .ThenBy(c => c.Id)
             .Select(c => new FindingCategoryResponseDto
             {
                 Id = c.Id,
@@ -35,12 +38,13 @@ public class FindingCategoryController(AppDbContext db) : ControllerBase
                 UsageCount = c.Findings.Count,
                 CreatedAt = c.CreatedAt
             })
-            .ToListAsync();
+            .ToPagedResultAsync(pageNumber, pageSize);
 
-        foreach (var category in categories)
+        foreach (var category in categories.Data)
             category.CreatedAtFormatted = DateHelper.FormatDateTime(category.CreatedAt);
 
-        return Ok(categories);
+        Response.SetPaginationHeaders(categories, pageNumber, pageSize);
+        return Ok(categories.Data);
     }
 
     [HttpPost]

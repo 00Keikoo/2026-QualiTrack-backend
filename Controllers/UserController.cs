@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using QualiTrack.Constants;
 using QualiTrack.Data;
+using QualiTrack.Helpers;
 using QualiTrack.Models;
 
 namespace QualiTrack.Controllers;
@@ -22,7 +23,10 @@ public class UserController : ControllerBase
     // GET /api/users?role=QualityManager
     [HttpGet]
     [Authorize(Roles = "Admin,QualityManager")]
-    public async Task<IActionResult> GetUsers([FromQuery] string? role)
+    public async Task<IActionResult> GetUsers(
+        [FromQuery] string? role,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
         var query = _db.Users
             .Where(u => u.EmailVerified == true)
@@ -34,43 +38,47 @@ public class UserController : ControllerBase
             query = query.Where(u => u.Role == normalizedRole);
         }
 
-        var users = await query
+        var result = await query
+            .OrderBy(u => u.Id)
             .Select(u => new { u.Id, u.FullName, u.Email, u.Role, u.Status })
-            .ToListAsync();
+            .ToPagedResultAsync(pageNumber, pageSize);
 
-        return Ok(new { message = "Daftar user berhasil diambil", total = users.Count, data = users });
+        return Ok(new { message = "Daftar user berhasil diambil", total = result.TotalCount, data = result.Data });
     }
 
     // GET /api/users/auditors
     [HttpGet("auditors")]
     [Authorize(Roles = "Admin,QualityManager")]
-    public async Task<IActionResult> GetAuditors()
+    public async Task<IActionResult> GetAuditors(
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
-        var auditors = await _db.Users
+        var result = await _db.Users
             .Where(u => u.EmailVerified == true
-            && u.Status == "Active"
-            && u.Role == UserRoles.AuditorInternal)
+                && u.Status == "Active"
+                && u.Role == UserRoles.AuditorInternal)
+            .OrderBy(u => u.Id)
             .Select(u => new { u.Id, u.FullName, u.Role })
-            .ToListAsync();
+            .ToPagedResultAsync(pageNumber, pageSize);
 
-        return Ok(new
-        {
-            message = "Daftar AuditorInternal berhasil diambil",
-            total = auditors.Count,
-            data = auditors
-        });
+        return Ok(new { message = "Daftar AuditorInternal berhasil diambil", total = result.TotalCount, data = result.Data });
     }
 
     // GET /api/users/pic-candidates
     [HttpGet("pic-candidates")]
     [Authorize(Roles = "Admin,QualityManager,AuditorInternal")]
-    public async Task<IActionResult> GetPicCandidates()
+    public async Task<IActionResult> GetPicCandidates(
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
         var pics = await _db.Users
             .Where(u => u.EmailVerified == true && u.Status == UserStatus.Active && u.Role == "Auditee")
+            .OrderBy(u => u.FullName)
+            .ThenBy(u => u.Id)
             .Select(u => new { u.Id, u.FullName })
-            .ToListAsync();
+            .ToPagedResultAsync(pageNumber, pageSize);
 
-        return Ok(new { data = pics });
+        Response.SetPaginationHeaders(pics, pageNumber, pageSize);
+        return Ok(new { data = pics.Data });
     }
 }

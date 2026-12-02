@@ -1,0 +1,11 @@
+.git
+.env
+.env.*
+**/bin
+**/obj
+**/build
+**/.dart_tool
+uploads
+*.log
+*.user
+*.suo

@@ -24,9 +24,12 @@ public class AuditReportController(
     public async Task<IActionResult> GetAll(
         [FromQuery] string? standard,
         [FromQuery] string? department,
-        [FromQuery] int? year)
+        [FromQuery] int? year,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
         var query = db.AuditSessions
+            .AsNoTracking()
             .Where(s => s.Status == AuditSessionStatus.Completed);
 
         // Filter di IQueryable
@@ -39,7 +42,13 @@ public class AuditReportController(
         if (year.HasValue)
             query = query.Where(s => s.Schedule.AuditPlan.Year == year.Value);
 
-        var sessions = await query
+        var paginationRequested = pageNumber.HasValue || pageSize.HasValue;
+        if (paginationRequested && (pageNumber.GetValueOrDefault(1) < 1 || pageSize.GetValueOrDefault(10) is < 1 or > 100))
+            return BadRequest(new { message = "pageNumber harus >= 1 dan pageSize harus antara 1 dan 100." });
+
+        var totalCount = paginationRequested ? await query.CountAsync() : 0;
+
+        IQueryable<AuditSession> sessionsQuery = query
             .AsSplitQuery()
             .Include(s => s.Schedule)
                 .ThenInclude(sch => sch.AuditPlan)
@@ -50,7 +59,13 @@ public class AuditReportController(
                 .ThenInclude(f => f.Category!)
             .Include(s => s.Findings)
                 .ThenInclude(f => f.Capa)
-            .ToListAsync();
+            .OrderByDescending(s => s.CompletedAt)
+            .ThenBy(s => s.Id);
+
+        if (paginationRequested)
+            sessionsQuery = sessionsQuery.Skip(checked((pageNumber.GetValueOrDefault(1) - 1) * pageSize.GetValueOrDefault(10))).Take(pageSize.GetValueOrDefault(10));
+
+        var sessions = await sessionsQuery.ToListAsync();
 
         var result = new List<AuditReportListItemDto>();
 
@@ -112,7 +127,7 @@ public class AuditReportController(
 
         result = result.OrderByDescending(r => r.CompletedAt).ToList();
 
-        return Ok(new { message = "Data laporan audit berhasil diambil", total = result.Count, data = result });
+        return Ok(new { message = "Data laporan audit berhasil diambil", total = paginationRequested ? totalCount : result.Count, data = result });
     }
 
     [HttpGet("{sessionId}")]

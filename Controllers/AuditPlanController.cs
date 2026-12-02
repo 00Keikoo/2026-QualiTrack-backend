@@ -26,12 +26,16 @@ public class AuditPlanController : ControllerBase
 
     [HttpGet]
     [Authorize(Roles = "Admin,QualityManager,AuditorInternal,Auditee")]
-    public async Task<IActionResult> GetAll()
+    public async Task<IActionResult> GetAll(
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
         var plansQuery = _db.AuditPlans
+            .AsNoTracking()
             .Include(a => a.Schedules)
                 .ThenInclude(s => s.Auditor)
             .OrderByDescending(a => a.CreatedAt)
+            .ThenBy(a => a.Id)
             .AsQueryable();
 
         Guid? currentUserId = null;
@@ -41,10 +45,14 @@ public class AuditPlanController : ControllerBase
             plansQuery = plansQuery.Where(p => p.Schedules.Any(s => s.AuditorId == currentUserId));
         }
 
-        var plans = await plansQuery.ToListAsync();
+        var pagedPlans = await plansQuery.ToPagedResultAsync(pageNumber, pageSize);
+        var plans = pagedPlans.Data;
+        var scheduleIds = plans.SelectMany(p => p.Schedules).Select(s => s.Id).ToArray();
 
         var completedTimes = await _db.AuditSessions
-            .Where(s => s.Status == AuditSessionStatus.Completed)
+            .Where(s => s.Status == AuditSessionStatus.Completed && scheduleIds.Contains(s.ScheduleId))
+            .GroupBy(s => s.ScheduleId)
+            .Select(g => new { ScheduleId = g.Key, CompletedAt = g.Max(s => s.CompletedAt) })
             .ToDictionaryAsync(s => s.ScheduleId, s => s.CompletedAt);
 
         var result = plans.Select(plan =>
@@ -83,7 +91,7 @@ public class AuditPlanController : ControllerBase
             };
         });
 
-        return Ok(new { message = "Data audit plan berhasil diambil", total = plans.Count, data = result });
+        return Ok(new { message = "Data audit plan berhasil diambil", total = pagedPlans.TotalCount, data = result.ToList() });
     }
 
     [HttpGet("{id}")]

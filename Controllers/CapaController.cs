@@ -19,7 +19,10 @@ public class CapaController(AppDbContext db) : ControllerBase
 {
     [HttpGet]
     [Authorize(Roles = "Admin,QualityManager,AuditorInternal,Auditee")]
-    public async Task<IActionResult> GetAll([FromQuery] string? statusName)
+    public async Task<IActionResult> GetAll(
+        [FromQuery] string? statusName,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
         var query = db.CAPAs.AsQueryable();
 
@@ -32,7 +35,8 @@ public class CapaController(AppDbContext db) : ControllerBase
             query = query.Where(c => c.PicId == userId);
         }
 
-        var response = await query
+        var pagedResult = await query
+            .OrderBy(c => c.Id)
             .AsSplitQuery()
             .Select(c => new CAPAResponseDto
             {
@@ -72,16 +76,19 @@ public class CapaController(AppDbContext db) : ControllerBase
                     VerifiedAt = c.CloseOut.VerifiedAt
                 }
             })
-            .ToListAsync();
+            .ToPagedResultAsync(pageNumber, pageSize);
 
-        foreach (var item in response) FillFormatted(item);
+        foreach (var item in pagedResult.Data) FillFormatted(item);
 
-        return Ok(response);
+        Response.SetPaginationHeaders(pagedResult, pageNumber, pageSize);
+        return Ok(pagedResult.Data);
     }
 
     [HttpGet("overdue")]
     [Authorize(Roles = "Admin,QualityManager,AuditorInternal,Auditee")]
-    public async Task<IActionResult> GetOverdue()
+    public async Task<IActionResult> GetOverdue(
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var query = db.CAPAs
@@ -94,7 +101,8 @@ public class CapaController(AppDbContext db) : ControllerBase
             query = query.Where(c => c.PicId == userId);
         }
 
-        var response = await query
+        var pagedResult = await query
+            .OrderBy(c => c.Id)
             .AsSplitQuery()
             .Select(c => new CAPAResponseDto
             {
@@ -134,11 +142,12 @@ public class CapaController(AppDbContext db) : ControllerBase
                     VerifiedAt = c.CloseOut.VerifiedAt
                 }
             })
-            .ToListAsync();
+            .ToPagedResultAsync(pageNumber, pageSize);
 
-        foreach (var item in response) FillFormatted(item);
+        foreach (var item in pagedResult.Data) FillFormatted(item);
 
-        return Ok(response);
+        Response.SetPaginationHeaders(pagedResult, pageNumber, pageSize);
+        return Ok(pagedResult.Data);
     }
 
     [HttpGet("{id}")]

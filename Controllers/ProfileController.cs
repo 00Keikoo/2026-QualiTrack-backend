@@ -89,13 +89,27 @@ public class ProfileController : ControllerBase
     }
 
     [HttpGet("recent-activity")]
-    public async Task<IActionResult> GetMyRecentActivity([FromQuery] int limit = 10)
+    public async Task<IActionResult> GetMyRecentActivity(
+        [FromQuery] int limit = 10,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
         var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         if (userIdClaim is null || !Guid.TryParse(userIdClaim, out var userId))
             return Unauthorized();
 
-        var activity = await _activityService.GetUserRecentActivityAsync(userId, limit);
+        var paginationRequested = pageNumber.HasValue || pageSize.HasValue;
+        var size = paginationRequested ? pageSize ?? 10 : limit;
+        var number = pageNumber ?? 1;
+        var activity = await _activityService.GetUserRecentActivityAsync(userId, size, paginationRequested ? checked((number - 1) * size) : 0);
+        if (paginationRequested)
+        {
+            var totalCount = await _activityService.CountUserRecentActivityAsync(userId);
+            Response.Headers["X-Total-Count"] = totalCount.ToString();
+            Response.Headers["X-Total-Pages"] = ((int)Math.Ceiling(totalCount / (double)size)).ToString();
+            Response.Headers["X-Current-Page"] = number.ToString();
+            Response.Headers["X-Page-Size"] = size.ToString();
+        }
         return Ok(activity);
     }
 

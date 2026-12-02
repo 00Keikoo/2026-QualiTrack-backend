@@ -30,7 +30,9 @@ public class AdminController(AppDbContext db, IAdminActivityService activityServ
     public async Task<IActionResult> GetUsers(
         [FromQuery] string? search,
         [FromQuery] string? role,
-        [FromQuery] string? status)
+        [FromQuery] string? status,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
         var query = db.Users.AsNoTracking().AsQueryable();
 
@@ -46,8 +48,9 @@ public class AdminController(AppDbContext db, IAdminActivityService activityServ
         if (!string.IsNullOrEmpty(status))
             query = query.Where(u => u.Status == status);
 
-        var users = await query
+        var pagedResult = await query
             .OrderByDescending(u => u.CreatedAt)
+            .ThenBy(u => u.Id)
             .Select(u => new UserListDto
             {
                 Id = u.Id,
@@ -59,16 +62,12 @@ public class AdminController(AppDbContext db, IAdminActivityService activityServ
                 ProfilePhotoUrl = u.ProfilePhotoUrl,
                 CreatedAt = u.CreatedAt
             })
-            .ToListAsync();
+            .ToPagedResultAsync(pageNumber, pageSize);
 
-        foreach (var user in users)
+        foreach (var user in pagedResult.Data)
             user.CreatedAtFormatted = DateHelper.FormatDateTime(user.CreatedAt);
 
-        return Ok(new
-        {
-            total = users.Count,
-            data = users
-        });
+        return Ok(new { total = pagedResult.TotalCount, data = pagedResult.Data });
     }
 
     // GET /api/admin/users/{id}
@@ -204,15 +203,19 @@ public class AdminController(AppDbContext db, IAdminActivityService activityServ
     // GET /api/admin/iso-standards
     [HttpGet("iso-standards")]
     [Authorize(Roles = UserRoles.AllRolesCsv)]
-    public async Task<IActionResult> GetIsoStandards([FromQuery] bool? isActive)
+    public async Task<IActionResult> GetIsoStandards(
+        [FromQuery] bool? isActive,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
         var query = db.IsoStandards.AsNoTracking().AsQueryable();
 
         if (isActive.HasValue)
             query = query.Where(i => i.IsActive == isActive.Value);
 
-        var data = await query
+        var pagedResult = await query
             .OrderByDescending(i => i.CreatedAt)
+            .ThenBy(i => i.Id)
             .Select(i => new IsoStandardDto
             {
                 Id = i.Id,
@@ -222,12 +225,12 @@ public class AdminController(AppDbContext db, IAdminActivityService activityServ
                 IsActive = i.IsActive,
                 CreatedAt = i.CreatedAt
             })
-            .ToListAsync();
+            .ToPagedResultAsync(pageNumber, pageSize);
 
-        foreach (var iso in data)
+        foreach (var iso in pagedResult.Data)
             iso.CreatedAtFormatted = DateHelper.FormatDateTime(iso.CreatedAt);
 
-        return Ok(new { total = data.Count, data });
+        return Ok(new { total = pagedResult.TotalCount, data = pagedResult.Data });
     }
 
     // GET /api/admin/iso-standards/{id}
@@ -355,22 +358,22 @@ public class AdminController(AppDbContext db, IAdminActivityService activityServ
         return Ok(new { message = $"ISO Standard berhasil {(isActive ? "diaktifkan" : "dinonaktifkan")}" });
     }
 
-    // ============================================================
-    // SPC UNIT MANAGEMENT
-    // ============================================================
-
     // GET /api/admin/spc-units
     [HttpGet("spc-units")]
     [Authorize(Roles = UserRoles.AllRolesCsv)]
-    public async Task<IActionResult> GetSpcUnits([FromQuery] bool? isActive)
+    public async Task<IActionResult> GetSpcUnits(
+        [FromQuery] bool? isActive,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
         var query = db.SpcUnits.AsNoTracking().AsQueryable();
 
         if (isActive.HasValue)
             query = query.Where(s => s.IsActive == isActive.Value);
 
-        var data = await query
+        var pagedResult = await query
             .OrderByDescending(s => s.CreatedAt)
+            .ThenBy(s => s.Id)
             .Select(s => new SpcUnitDto
             {
                 Id = s.Id,
@@ -380,12 +383,12 @@ public class AdminController(AppDbContext db, IAdminActivityService activityServ
                 IsActive = s.IsActive,
                 CreatedAt = s.CreatedAt
             })
-            .ToListAsync();
+            .ToPagedResultAsync(pageNumber, pageSize);
 
-        foreach (var unit in data)
+        foreach (var unit in pagedResult.Data)
             unit.CreatedAtFormatted = DateHelper.FormatDateTime(unit.CreatedAt);
 
-        return Ok(new { total = data.Count, data });
+        return Ok(new { total = pagedResult.TotalCount, data = pagedResult.Data });
     }
 
     // GET /api/admin/spc-units/{id}

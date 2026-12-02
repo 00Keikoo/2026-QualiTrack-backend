@@ -69,14 +69,20 @@ public class DepartmentController(AppDbContext db, IStorageService storage, File
 
     [HttpGet]
     [Authorize(Roles = "Admin,QualityManager,AuditorInternal,Auditee")]
-    public async Task<IActionResult> GetAll()
+    public async Task<IActionResult> GetAll(
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
-        var departments = await _db.Departments
+        var pagedResult = await _db.Departments
             .AsNoTracking()
             .OrderBy(d => d.Name)
-            .ToListAsync();
+            .ThenBy(d => d.Id)
+            .ToPagedResultAsync(pageNumber, pageSize);
 
-        return Ok(departments.Select(MapDepartment));
+        var mappedResult = pagedResult.Map(MapDepartment);
+
+        Response.SetPaginationHeaders(mappedResult, pageNumber, pageSize);
+        return Ok(mappedResult.Data);
     }
 
     [HttpGet("{id}")]

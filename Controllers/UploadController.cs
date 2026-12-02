@@ -96,19 +96,24 @@ public class UploadController(AppDbContext db,
     }
 
     [HttpGet("finding/{findingId}")]
-    public async Task<IActionResult> GetFindingFiles(Guid findingId)
+    public async Task<IActionResult> GetFindingFiles(
+        Guid findingId,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
         var files = await db.EvidenceFiles
             .Where(e => e.FindingId == findingId)
-            .Select(e => new
-            {
-                id = e.Id,
-                fileName = e.FileName,
-                url = storage.GetPresignedUrl(e.StoragePath),
-            })
-            .ToListAsync();
+            .OrderBy(e => e.Id)
+            .Select(e => new { e.Id, e.FileName, e.StoragePath })
+            .ToPagedResultAsync(pageNumber, pageSize);
 
-        return Ok(files);
+        Response.SetPaginationHeaders(files, pageNumber, pageSize);
+        return Ok(files.Data.Select(e => new
+        {
+            id = e.Id,
+            fileName = e.FileName,
+            url = storage.GetPresignedUrl(e.StoragePath)
+        }).ToList());
     }
 
     [HttpDelete("{fileId}")]
@@ -221,18 +226,23 @@ public class UploadController(AppDbContext db,
     // GET /api/uploads/audit-response/{responseId}
     [HttpGet("audit-response/{responseId}")]
     [Authorize]
-    public async Task<IActionResult> GetAuditResponseFiles(Guid responseId)
+    public async Task<IActionResult> GetAuditResponseFiles(
+        Guid responseId,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 1000000)] int? pageNumber = null,
+        [FromQuery, System.ComponentModel.DataAnnotations.Range(1, 100)] int? pageSize = null)
     {
         var files = await db.EvidenceFiles
             .Where(e => e.AuditResponseId == responseId)
-            .Select(e => new
-            {
-                id = e.Id,
-                fileName = e.FileName,
-                url = storage.GetPresignedUrl(e.StoragePath)
-            })
-            .ToListAsync();
+            .OrderBy(e => e.Id)
+            .Select(e => new { e.Id, e.FileName, e.StoragePath })
+            .ToPagedResultAsync(pageNumber, pageSize);
 
-        return Ok(files);
+        Response.SetPaginationHeaders(files, pageNumber, pageSize);
+        return Ok(files.Data.Select(e => new
+        {
+            id = e.Id,
+            fileName = e.FileName,
+            url = storage.GetPresignedUrl(e.StoragePath)
+        }).ToList());
     }
 }
