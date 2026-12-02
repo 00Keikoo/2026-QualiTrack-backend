@@ -159,6 +159,7 @@ public class SpcController(AppDbContext db) : ControllerBase
             .Select(u => new { u.Id, u.Name, u.Symbol })
             .ToPagedResultAsync(pageNumber, pageSize);
 
+        Response.SetPaginationHeaders(units, pageNumber, pageSize);
         return Ok(new { total = units.TotalCount, data = units.Data });
     }
 
@@ -210,6 +211,7 @@ public class SpcController(AppDbContext db) : ControllerBase
         foreach (var item in data.Data)
             item.AnalyzedAtFormatted = DateHelper.FormatDateTime(item.AnalyzedAt);
 
+        Response.SetPaginationHeaders(data, pageNumber, pageSize);
         return Ok(new
         {
             period,
