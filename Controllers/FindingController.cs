@@ -82,6 +82,7 @@ public class FindingController(AppDbContext db) : ControllerBase
             .ThenBy(f => f.Id)
             .ToPagedResultAsync(pageNumber, pageSize);
 
+        Response.SetPaginationHeaders(pagedResult, pageNumber, pageSize);
         return Ok(new { total = pagedResult.TotalCount, data = pagedResult.Data.Select(MapToResponseDto).ToList() });
     }
 
@@ -100,6 +101,7 @@ public class FindingController(AppDbContext db) : ControllerBase
             .OrderBy(f => f.Id)
             .ToPagedResultAsync(pageNumber, pageSize);
 
+        Response.SetPaginationHeaders(pagedResult, pageNumber, pageSize);
         return Ok(new { total = pagedResult.TotalCount, data = pagedResult.Data.Select(MapToResponseDto).ToList() });
     }
 

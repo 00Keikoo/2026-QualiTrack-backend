@@ -67,6 +67,7 @@ public class AdminController(AppDbContext db, IAdminActivityService activityServ
         foreach (var user in pagedResult.Data)
             user.CreatedAtFormatted = DateHelper.FormatDateTime(user.CreatedAt);
 
+        Response.SetPaginationHeaders(pagedResult, pageNumber, pageSize);
         return Ok(new { total = pagedResult.TotalCount, data = pagedResult.Data });
     }
 
@@ -230,6 +231,7 @@ public class AdminController(AppDbContext db, IAdminActivityService activityServ
         foreach (var iso in pagedResult.Data)
             iso.CreatedAtFormatted = DateHelper.FormatDateTime(iso.CreatedAt);
 
+        Response.SetPaginationHeaders(pagedResult, pageNumber, pageSize);
         return Ok(new { total = pagedResult.TotalCount, data = pagedResult.Data });
     }
 
@@ -388,6 +390,7 @@ public class AdminController(AppDbContext db, IAdminActivityService activityServ
         foreach (var unit in pagedResult.Data)
             unit.CreatedAtFormatted = DateHelper.FormatDateTime(unit.CreatedAt);
 
+        Response.SetPaginationHeaders(pagedResult, pageNumber, pageSize);
         return Ok(new { total = pagedResult.TotalCount, data = pagedResult.Data });
     }
 

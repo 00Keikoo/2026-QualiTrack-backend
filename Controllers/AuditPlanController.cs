@@ -91,6 +91,7 @@ public class AuditPlanController : ControllerBase
             };
         });
 
+        Response.SetPaginationHeaders(pagedPlans, pageNumber, pageSize);
         return Ok(new { message = "Data audit plan berhasil diambil", total = pagedPlans.TotalCount, data = result.ToList() });
     }
 

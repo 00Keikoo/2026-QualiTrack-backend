@@ -59,6 +59,7 @@ public class AuditReportController(
                 .ThenInclude(f => f.Category!)
             .Include(s => s.Findings)
                 .ThenInclude(f => f.Capa)
+                    .ThenInclude(c => c!.Status)
             .OrderByDescending(s => s.CompletedAt)
             .ThenBy(s => s.Id);
 
@@ -106,7 +107,7 @@ public class AuditReportController(
                 TotalMajorNC = s.Findings.Count(f => f.Category?.Name == DefaultCategories.Major),
                 TotalMinorNC = s.Findings.Count(f => f.Category?.Name == DefaultCategories.Minor),
                 TotalCAPAs = s.Findings.Count(f => f.Capa != null),
-                ClosedCAPAs = s.Findings.Count(f => f.Capa != null && f.Capa.Status!.IsTerminal)
+                ClosedCAPAs = s.Findings.Count(f => f.Capa != null && f.Capa.Status?.IsTerminal == true)
             };
 
             if (metadataResults.TryGetValue(s.Id, out var metadata))
@@ -126,6 +127,17 @@ public class AuditReportController(
         }
 
         result = result.OrderByDescending(r => r.CompletedAt).ToList();
+
+        if (paginationRequested)
+        {
+            var number = pageNumber.GetValueOrDefault(1);
+            var size = pageSize.GetValueOrDefault(10);
+
+            Response.Headers["X-Total-Count"] = totalCount.ToString();
+            Response.Headers["X-Total-Pages"] = ((int)Math.Ceiling(totalCount / (double)size)).ToString();
+            Response.Headers["X-Current-Page"] = number.ToString();
+            Response.Headers["X-Page-Size"] = size.ToString();
+        }
 
         return Ok(new { message = "Data laporan audit berhasil diambil", total = paginationRequested ? totalCount : result.Count, data = result });
     }

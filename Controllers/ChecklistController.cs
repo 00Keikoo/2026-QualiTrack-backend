@@ -324,6 +324,7 @@ public class ChecklistController(AppDbContext db) : ControllerBase
             .Select(i => new { i.Id, i.Question, i.Description, i.ClauseRef, i.OrderIndex })
             .ToPagedResultAsync(pageNumber, pageSize);
 
+        Response.SetPaginationHeaders(items, pageNumber, pageSize);
         return Ok(new
         {
             checklistId = checklist.Id,

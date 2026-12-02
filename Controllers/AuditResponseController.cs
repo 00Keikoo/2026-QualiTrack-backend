@@ -138,6 +138,7 @@ public class AuditResponseController : ControllerBase
             .OrderBy(r => r.Id)
             .ToPagedResultAsync(pageNumber, pageSize);
 
+        Response.SetPaginationHeaders(responses, pageNumber, pageSize);
         return Ok(new
         {
             total = responses.TotalCount,

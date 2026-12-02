@@ -56,7 +56,10 @@ public class CapaController(AppDbContext db) : ControllerBase
                 PicName = c.Pic != null ? c.Pic.FullName : null,
                 CreatedAt = c.CreatedAt,
                 ClosedAt = c.ClosedAt,
-                Actions = c.Actions.Select(a => new CAPAActionResponseDto
+                Actions = c.Actions
+                    .OrderBy(a => a.DoneAt)
+                    .ThenBy(a => a.Id)
+                    .Select(a => new CAPAActionResponseDto
                 {
                     Id = a.Id,
                     CapaId = a.CapaId,
@@ -122,7 +125,10 @@ public class CapaController(AppDbContext db) : ControllerBase
                 PicName = c.Pic != null ? c.Pic.FullName : null,
                 CreatedAt = c.CreatedAt,
                 ClosedAt = c.ClosedAt,
-                Actions = c.Actions.Select(a => new CAPAActionResponseDto
+                Actions = c.Actions
+                    .OrderBy(a => a.DoneAt)
+                    .ThenBy(a => a.Id)
+                    .Select(a => new CAPAActionResponseDto
                 {
                     Id = a.Id,
                     CapaId = a.CapaId,

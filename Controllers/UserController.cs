@@ -43,6 +43,7 @@ public class UserController : ControllerBase
             .Select(u => new { u.Id, u.FullName, u.Email, u.Role, u.Status })
             .ToPagedResultAsync(pageNumber, pageSize);
 
+        Response.SetPaginationHeaders(result, pageNumber, pageSize);
         return Ok(new { message = "Daftar user berhasil diambil", total = result.TotalCount, data = result.Data });
     }
 
@@ -61,6 +62,7 @@ public class UserController : ControllerBase
             .Select(u => new { u.Id, u.FullName, u.Role })
             .ToPagedResultAsync(pageNumber, pageSize);
 
+        Response.SetPaginationHeaders(result, pageNumber, pageSize);
         return Ok(new { message = "Daftar AuditorInternal berhasil diambil", total = result.TotalCount, data = result.Data });
     }
 
