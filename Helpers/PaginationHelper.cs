@@ -23,7 +23,7 @@ public static class PaginationHelper
             throw new ArgumentOutOfRangeException(nameof(pageSize), "pageNumber harus >= 1 dan pageSize harus antara 1 dan 100.");
 
         var count = await query.CountAsync();
-        var items = await query  
+        var items = await query
             .Skip(checked((number - 1) * size))
             .Take(size)
             .ToListAsync();
