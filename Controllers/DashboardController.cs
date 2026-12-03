@@ -253,11 +253,17 @@ public class DashboardController(AppDbContext db, IMemoryCache cache) : Controll
         var capaQuery = db.CAPAs.AsNoTracking()
             .Where(c => c.Finding != null && c.Finding.SessionId.HasValue
                 && sessionIds.Contains(c.Finding.SessionId.Value));
-        var totalCapa = await capaQuery.CountAsync();
-        var capaOpen = await capaQuery.CountAsync(c => c.Status != null && !c.Status.IsTerminal);
         var today = DateHelper.TodayWib();
-        var capaOverdue = await capaQuery.CountAsync(c => c.Deadline < today
-            && c.Status != null && !c.Status.IsTerminal);
+        var capaCounts = await capaQuery
+            .GroupBy(c => 1)
+            .Select(group => new
+            {
+                Total = group.Count(),
+                Open = group.Count(c => c.Status != null && !c.Status.IsTerminal),
+                Overdue = group.Count(c => c.Deadline < today
+                    && c.Status != null && !c.Status.IsTerminal)
+            })
+            .SingleOrDefaultAsync();
         var sessionBySchedule = sessions
             .GroupBy(s => s.ScheduleId)
             .ToDictionary(g => g.Key, g => g.First());
@@ -285,9 +291,9 @@ public class DashboardController(AppDbContext db, IMemoryCache cache) : Controll
                 notStartedAudit = Math.Max(0, schedules.Count - sessions.Count),
                 complianceScore,
                 totalFindings = findings.Sum(f => f.Count),
-                totalCapa,
-                capaOpen,
-                capaOverdue
+                totalCapa = capaCounts?.Total ?? 0,
+                capaOpen = capaCounts?.Open ?? 0,
+                capaOverdue = capaCounts?.Overdue ?? 0
             },
             schedules = schedules.Select(s =>
             {

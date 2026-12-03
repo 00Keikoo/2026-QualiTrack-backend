@@ -110,7 +110,8 @@ env -i \
   dotnet test QualiTrack.Tests/QualiTrack.Tests.csproj \
     --configuration Release \
     --no-build \
-    --verbosity normal
+    --verbosity normal \
+    "$@"
 
 TEST_EXIT=$?
 
