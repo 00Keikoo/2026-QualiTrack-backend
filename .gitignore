@@ -10,3 +10,5 @@ uploads/
 .env
 Laporan/
 private-reports/
+publish/
+!/run-integration-tests.sh

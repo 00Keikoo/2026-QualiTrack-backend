@@ -216,12 +216,21 @@ public class DashboardController(AppDbContext db, IMemoryCache cache) : Controll
             .Where(s => s.ScheduledDate >= monthStart && s.ScheduledDate < monthEnd);
 
         var schedules = await schedulesQuery
-            .Include(s => s.Auditor)
+            .Select(s => new
+            {
+                s.Id,
+                s.AuditPlanId,
+                s.Department,
+                s.AuditorName,
+                AuditorFullName = s.Auditor != null ? s.Auditor.FullName : null,
+                s.ScheduledDate
+            })
             .ToListAsync();
 
         var scheduleIds = schedules.Select(s => s.Id).ToArray();
 
         var sessions = await db.AuditSessions
+            .AsNoTracking()
             .Where(s => scheduleIds.Contains(s.ScheduleId))
             .Select(s => new
             {
@@ -235,15 +244,20 @@ public class DashboardController(AppDbContext db, IMemoryCache cache) : Controll
 
         var sessionIds = sessions.Select(s => s.Id).ToArray();
         var findings = await db.Findings
+            .AsNoTracking()
             .Where(f => f.SessionId.HasValue && sessionIds.Contains(f.SessionId.Value))
-            .Select(f => new { f.Id, f.SessionId, CategoryName = f.Category!.Name })
+            .GroupBy(f => new { f.SessionId, CategoryName = f.Category!.Name })
+            .Select(g => new { g.Key.SessionId, g.Key.CategoryName, Count = g.Count() })
             .ToListAsync();
 
-        var findingIds = findings.Select(f => f.Id).ToArray();
-        var capas = await db.CAPAs
-            .Where(c => findingIds.Contains(c.FindingId))
-            .Select(c => new { c.Id, c.Deadline, IsTerminal = c.Status!.IsTerminal })
-            .ToListAsync();
+        var capaQuery = db.CAPAs.AsNoTracking()
+            .Where(c => c.Finding != null && c.Finding.SessionId.HasValue
+                && sessionIds.Contains(c.Finding.SessionId.Value));
+        var totalCapa = await capaQuery.CountAsync();
+        var capaOpen = await capaQuery.CountAsync(c => c.Status != null && !c.Status.IsTerminal);
+        var today = DateHelper.TodayWib();
+        var capaOverdue = await capaQuery.CountAsync(c => c.Deadline < today
+            && c.Status != null && !c.Status.IsTerminal);
         var sessionBySchedule = sessions
             .GroupBy(s => s.ScheduleId)
             .ToDictionary(g => g.Key, g => g.First());
@@ -255,7 +269,6 @@ public class DashboardController(AppDbContext db, IMemoryCache cache) : Controll
             ? Math.Round((double)conformResponses / totalResponses * 100, 1)
             : 0;
 
-        var today = DateHelper.TodayWib();
         var generatedAt = DateTime.UtcNow;
 
         return Ok(new
@@ -271,10 +284,10 @@ public class DashboardController(AppDbContext db, IMemoryCache cache) : Controll
                 inProgressAudit = sessions.Count(s => s.Status == AuditSessionStatus.InProgress),
                 notStartedAudit = Math.Max(0, schedules.Count - sessions.Count),
                 complianceScore,
-                totalFindings = findings.Count,
-                totalCapa = capas.Count,
-                capaOpen = capas.Count(c => !c.IsTerminal),
-                capaOverdue = capas.Count(c => c.Deadline < today && !c.IsTerminal)
+                totalFindings = findings.Sum(f => f.Count),
+                totalCapa,
+                capaOpen,
+                capaOverdue
             },
             schedules = schedules.Select(s =>
             {
@@ -288,15 +301,15 @@ public class DashboardController(AppDbContext db, IMemoryCache cache) : Controll
                     scheduleId = s.Id,
                     planId = s.AuditPlanId,
                     department = s.Department,
-                    auditorName = s.Auditor?.FullName ?? s.AuditorName,
+                    auditorName = s.AuditorFullName ?? s.AuditorName,
                     scheduledDate = s.ScheduledDate,
                     scheduledDateFormatted = DateHelper.FormatDate(s.ScheduledDate),
                     status = session == null ? "NotStarted" : session.Status.ToString(),
                     sessionId = session?.Id,
-                    totalFindings = sessionFindings.Count,
-                    majorNC = sessionFindings.Count(f => f.CategoryName == DefaultCategories.Major),
-                    minorNC = sessionFindings.Count(f => f.CategoryName == DefaultCategories.Minor),
-                    observation = sessionFindings.Count(f => f.CategoryName == DefaultCategories.Observation)
+                    totalFindings = sessionFindings.Sum(f => f.Count),
+                    majorNC = sessionFindings.Where(f => f.CategoryName == DefaultCategories.Major).Sum(f => f.Count),
+                    minorNC = sessionFindings.Where(f => f.CategoryName == DefaultCategories.Minor).Sum(f => f.Count),
+                    observation = sessionFindings.Where(f => f.CategoryName == DefaultCategories.Observation).Sum(f => f.Count)
                 };
             })
         });

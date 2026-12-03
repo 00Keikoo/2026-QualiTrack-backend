@@ -9,3 +9,5 @@ uploads
 *.log
 *.user
 *.suo
+QualiTrack.Tests/
+publish/
