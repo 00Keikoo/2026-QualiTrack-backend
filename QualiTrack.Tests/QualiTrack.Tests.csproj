@@ -26,4 +26,8 @@
     <ProjectReference Include="..\QualiTrack.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Fixtures/spc-values.xls" />
+  </ItemGroup>
+
 </Project>
