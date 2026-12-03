@@ -150,7 +150,9 @@ public class AuditReportController(
             .Include(s => s.Schedule).ThenInclude(sch => sch.AuditPlan)
             .Include(s => s.Schedule).ThenInclude(sch => sch.Auditor)
             .Include(s => s.Summary)
+            .Include(s => s.Findings).ThenInclude(f => f.Category)
             .Include(s => s.Findings).ThenInclude(f => f.Capa).ThenInclude(c => c!.Pic)
+            .Include(s => s.Findings).ThenInclude(f => f.Capa).ThenInclude(c => c!.Status)
             .FirstOrDefaultAsync();
 
         if (session is null)
@@ -194,7 +196,7 @@ public class AuditReportController(
                     PicName = f.Capa.Pic?.FullName ?? string.Empty,
                     Deadline = f.Capa.Deadline.ToString("yyyy-MM-dd"),
                     DeadlineFormatted = DateHelper.FormatDate(f.Capa.Deadline),
-                    Status = f.Capa.Status!.Name
+                    Status = f.Capa.Status?.Name ?? string.Empty
                 }
             }).ToList()
         };

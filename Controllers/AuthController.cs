@@ -12,7 +12,6 @@ using QualiTrack.Models;
 using QualiTrack.Services;
 using QualiTrack.Filters;
 using QualiTrack.Constants;
-using Microsoft.AspNetCore.RateLimiting;
 
 namespace QualiTrack.Controllers;
 
@@ -161,7 +160,7 @@ public class AuthController(AppDbContext db, IConfiguration config, IEmailServic
         });
     }
 
-    [EnableRateLimiting("otp")]
+    [ServiceFilter(typeof(AuthAttemptRateLimitFilter))]
     [HttpPost("verify-email")]
     public async Task<IActionResult> VerifyEmail([FromBody] VerifyEmailRequest req)
     {
@@ -181,7 +180,7 @@ public class AuthController(AppDbContext db, IConfiguration config, IEmailServic
         return Ok(new { message = "Email berhasil diverifikasi! Silakan login." });
     }
 
-    [EnableRateLimiting("otp")]
+    [ServiceFilter(typeof(AuthAttemptRateLimitFilter))]
     [HttpPost("resend-otp")]
     public async Task<IActionResult> ResendOtp([FromBody] ResendOtpRequest req)
     {
@@ -195,6 +194,7 @@ public class AuthController(AppDbContext db, IConfiguration config, IEmailServic
     }
 
     [HttpPost("login")]
+    [ServiceFilter(typeof(AuthAttemptRateLimitFilter))]
     public async Task<IActionResult> Login(LoginRequest req)
     {
         var user = await db.Users
@@ -258,7 +258,7 @@ public class AuthController(AppDbContext db, IConfiguration config, IEmailServic
         return Ok(new { message = "Password berhasil diubah" });
     }
 
-    [EnableRateLimiting("otp")]
+    [ServiceFilter(typeof(AuthAttemptRateLimitFilter))]
     [HttpPost("forgot-password/request-otp")]
     public async Task<IActionResult> RequestOtp([FromBody] RequestOtpRequest req)
     {
@@ -270,7 +270,7 @@ public class AuthController(AppDbContext db, IConfiguration config, IEmailServic
         return Ok(new { message = "Kode OTP telah dikirim ke email kamu" });
     }
 
-    [EnableRateLimiting("otp")]
+    [ServiceFilter(typeof(AuthAttemptRateLimitFilter))]
     [HttpPost("forgot-password/verify-otp")]
     public async Task<IActionResult> VerifyOtp([FromBody] VerifyOtpRequest req)
     {
@@ -293,6 +293,7 @@ public class AuthController(AppDbContext db, IConfiguration config, IEmailServic
     }
 
     [HttpPost("forgot-password/reset")]
+    [ServiceFilter(typeof(AuthAttemptRateLimitFilter))]
     public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordRequest req)
     {
         const string invalidResetMessage = "Reset token tidak valid atau sudah kadaluarsa.";
@@ -327,7 +328,7 @@ public class AuthController(AppDbContext db, IConfiguration config, IEmailServic
         return Ok(new { message = "Password berhasil direset, silakan login" });
     }
 
-    [EnableRateLimiting("otp")]
+    [ServiceFilter(typeof(AuthAttemptRateLimitFilter))]
     [HttpPost("request-email-change-otp")]
     [Authorize]
     public async Task<IActionResult> RequestEmailChangeOtp([FromBody] RequestEmailChangeOtpRequest req)
@@ -345,7 +346,7 @@ public class AuthController(AppDbContext db, IConfiguration config, IEmailServic
         return Ok(new { message = $"OTP telah dikirim ke {req.NewEmail}. Berlaku 5 menit." });
     }
 
-    [EnableRateLimiting("otp")]
+    [ServiceFilter(typeof(AuthAttemptRateLimitFilter))]
     [HttpPost("verify-email-change")]
     [Authorize]
     public async Task<IActionResult> VerifyEmailChange([FromBody] VerifyEmailChangeRequest req)

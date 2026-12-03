@@ -96,6 +96,10 @@ echo ""
 
 echo "=== Running Integration Tests ==="
 echo ""
+FILTER_ARGS=()
+if [ -n "${TEST_FILTER:-}" ]; then
+  FILTER_ARGS=(--filter "$TEST_FILTER")
+fi
 
 env -i \
   PATH="${PATH}" \
@@ -110,6 +114,7 @@ env -i \
   dotnet test QualiTrack.Tests/QualiTrack.Tests.csproj \
     --configuration Release \
     --no-build \
+    "${FILTER_ARGS[@]}" \
     --verbosity normal
 
 TEST_EXIT=$?

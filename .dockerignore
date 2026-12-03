@@ -1,6 +1,11 @@
 .git
 .env
 .env.*
+appsettings.Development.json
+docs/
+graphify-out/
+Laporan/
+private-reports/
 **/bin
 **/obj
 **/build

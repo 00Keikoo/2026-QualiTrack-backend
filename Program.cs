@@ -6,9 +6,10 @@ using System.Text;
 using QualiTrack.Filters;
 using QualiTrack.Services;
 using System.Text.Json.Serialization;
-using System.Threading.RateLimiting;
 using DotNetEnv;
-using Microsoft.AspNetCore.RateLimiting;
+using System.Security.Claims;
+using QualiTrack.Constants;
+using QualiTrack.Models;
 
 var isTestEnvironment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") == "Test";
 
@@ -66,8 +67,12 @@ if (!isTestEnvironment)
 }
 
 //DATABASE
-var connectionString = builder.Configuration.GetConnectionString("Supabase")
-    ?? throw new InvalidOperationException("Connection string 'Supabase' not found.");
+var connectionString = builder.Configuration.GetConnectionString("Supabase");
+if (string.IsNullOrWhiteSpace(connectionString))
+    throw new InvalidOperationException("Connection string 'Supabase' is required.");
+if (builder.Environment.IsProduction() &&
+    string.IsNullOrWhiteSpace(new Npgsql.NpgsqlConnectionStringBuilder(connectionString).Password))
+    throw new InvalidOperationException("Production database password is required.");
 
 builder.Services.AddDbContext<AppDbContext>(opt =>
     opt.UseNpgsql(connectionString, npgsqlOptions =>
@@ -77,6 +82,14 @@ builder.Services.AddDbContext<AppDbContext>(opt =>
     .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.PendingModelChangesWarning)));
 
 // JWT AUTH
+var jwtSigningKey = builder.Configuration["Jwt:Key"];
+if (string.IsNullOrWhiteSpace(jwtSigningKey) || jwtSigningKey.StartsWith("${", StringComparison.Ordinal) || Encoding.UTF8.GetByteCount(jwtSigningKey) < 32)
+    throw new InvalidOperationException("Jwt:Key must be supplied as a secret of at least 32 bytes.");
+if (builder.Environment.IsProduction() &&
+    (string.IsNullOrWhiteSpace(builder.Configuration["Email:Password"]) ||
+     builder.Configuration["Email:Password"]!.StartsWith("${", StringComparison.Ordinal)))
+    throw new InvalidOperationException("Production email password is required.");
+
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(opt =>
     {
@@ -89,7 +102,29 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidIssuer = builder.Configuration["Jwt:Issuer"],
             ValidAudience = builder.Configuration["Jwt:Audience"],
             IssuerSigningKey = new SymmetricSecurityKey(
-                Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"]!))
+                Encoding.UTF8.GetBytes(jwtSigningKey))
+        };
+        opt.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var idClaim = context.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                var roleClaim = context.Principal?.FindFirst(ClaimTypes.Role)?.Value;
+                if (!Guid.TryParse(idClaim, out var userId) || string.IsNullOrEmpty(roleClaim))
+                {
+                    context.Fail("Invalid account claims");
+                    return;
+                }
+
+                var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
+                var user = await db.Users.AsNoTracking()
+                    .Where(u => u.Id == userId)
+                    .Select(u => new { u.Role, u.Status, u.EmailVerified })
+                    .SingleOrDefaultAsync(context.HttpContext.RequestAborted);
+                if (user is null || user.Status != UserStatus.Active || !user.EmailVerified ||
+                    roleClaim != UserRoles.GetClaimRole(user.Role))
+                    context.Fail("Account no longer eligible for this token");
+            }
         };
     });
 
@@ -119,7 +154,7 @@ builder.Services.AddCors(options =>
             "https://www.qualitrack.my.id")
               .AllowAnyHeader()
               .AllowAnyMethod()
-              .WithExposedHeaders("X-Total-Count", "X-Total-Pages", "X-Current-Page", "X-Page-Size")
+              .WithExposedHeaders("X-Total-Count", "X-Total-Pages", "X-Current-Page", "X-Page-Size", "Retry-After")
               .AllowCredentials();
     });
 });
@@ -146,13 +181,11 @@ builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 10 * 1024 * 
 
 builder.Services.AddScoped<PdfReportService>();
 builder.Services.AddScoped<FileValidationService>();
+builder.Services.AddScoped<AuthAttemptRateLimitFilter>();
 
 builder.Services.AddHttpClient();
 
-builder.Services.AddControllers(options =>
-{
-    options.Filters.Add<ValidateUserFilter>();
-})
+builder.Services.AddControllers()
 
 .AddJsonOptions(options =>
 {
@@ -165,17 +198,6 @@ builder.Services.AddControllers(options =>
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
-
-builder.Services.AddRateLimiter(options =>
-{
-    options.AddFixedWindowLimiter("otp", limiterOptions =>
-    {
-        limiterOptions.PermitLimit = 5;
-        limiterOptions.Window = TimeSpan.FromMinutes(5);
-        limiterOptions.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-        limiterOptions.QueueLimit = 0;
-    });
-});
 
 var app = builder.Build();
 
@@ -201,19 +223,8 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
-if (!isTestEnvironment)
-{
-    var uploadsPath = Path.Combine(app.Environment.ContentRootPath, "uploads");
-    Directory.CreateDirectory(uploadsPath);
-
-    app.UseStaticFiles(new StaticFileOptions
-    {
-        FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(uploadsPath),
-        RequestPath = "/uploads"
-    });
-}
-
-app.UseStaticFiles();
+app.UseWhen(context => !context.Request.Path.StartsWithSegments("/uploads"), branch =>
+    branch.UseStaticFiles());
 app.UseResponseCompression();
 app.UseCors("AllowFrontend");
 
@@ -237,7 +248,6 @@ app.Use(async (context, next) =>
 });
 
 app.UseAuthentication();
-app.UseRateLimiter();
 app.UseAuthorization();
 app.MapControllers();
 app.Run();

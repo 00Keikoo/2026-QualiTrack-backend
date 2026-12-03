@@ -56,6 +56,8 @@ public class TestWebApplicationFactory : WebApplicationFactory<Program>, IAsyncL
         builder.UseSetting("Email:Host", "smtp.example.com");
         builder.UseSetting("Email:Port", "587");
         builder.UseSetting("Storage:UseS3", "false");
+        builder.UseSetting("AuthRateLimit:LoginAttemptsPerWindow", "3");
+        builder.UseSetting("AuthRateLimit:WindowSeconds", "1");
 
         builder.ConfigureServices(services =>
         {

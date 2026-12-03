@@ -10,5 +10,7 @@ uploads/
 .env
 Laporan/
 private-reports/
+graphify-out/
+docs/remediation/phase-2/
 publish/
 !/run-integration-tests.sh

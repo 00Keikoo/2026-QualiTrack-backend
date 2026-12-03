@@ -12,7 +12,8 @@ namespace QualiTrack.Controllers;
 
 [ApiController]
 [Route("api/departments")]
-public class DepartmentController(AppDbContext db, IStorageService storage, FileValidationService fileValidation) : ControllerBase
+public class DepartmentController(AppDbContext db, IStorageService storage, FileValidationService fileValidation,
+    ILogger<DepartmentController> logger) : ControllerBase
 {
     private readonly AppDbContext _db = db;
     private readonly IStorageService _storage = storage;
@@ -48,6 +49,18 @@ public class DepartmentController(AppDbContext db, IStorageService storage, File
         return AutoColorPalette[hash % AutoColorPalette.Length];
     }
 
+    private string? GetDepartmentLogoUrl(string key)
+    {
+        if (_storage is not LocalStorageService local)
+            return _storage.GetPresignedUrl(key);
+
+        if (!local.TryResolvePath(key, out _))
+            return null;
+
+        return "/" + string.Join(
+            "/", key.Split('/').Select(Uri.EscapeDataString));
+    }
+
     private DepartmentResponseDto MapDepartment(Department department) => new()
     {
         Id = department.Id,
@@ -57,7 +70,7 @@ public class DepartmentController(AppDbContext db, IStorageService storage, File
         IsActive = department.IsActive,
         LogoUrl = string.IsNullOrWhiteSpace(department.LogoUrl)
             ? null
-            : _storage.GetPresignedUrl(department.LogoUrl),
+            : GetDepartmentLogoUrl(department.LogoUrl),
         Color = string.IsNullOrWhiteSpace(department.Color)
             ? AutoColorFor(department.Name)
             : department.Color,
@@ -204,18 +217,33 @@ public class DepartmentController(AppDbContext db, IStorageService storage, File
         if (!isValid)
             return BadRequest(new { message = errorMessage });
 
-        // Hapus logo lama supaya tidak menumpuk di storage
-        if (!string.IsNullOrWhiteSpace(department.LogoUrl))
-            await _storage.DeleteFileAsync(department.LogoUrl);
-
+        var oldLogo = department.LogoUrl;
         var key = await _storage.UploadFileAsync(file);
         if (key is null)
             return BadRequest(new { message = "Gagal menyimpan file" });
 
+        var updatedAt = DateTime.UtcNow;
+        int changed;
+        try
+        {
+            changed = await _db.Departments.Where(d => d.Id == id && d.LogoUrl == oldLogo)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(d => d.LogoUrl, key)
+                    .SetProperty(d => d.UpdatedAt, updatedAt));
+        }
+        catch
+        {
+            await DeleteSafely(key);
+            throw;
+        }
+        if (changed == 0)
+        {
+            await DeleteSafely(key);
+            return Conflict(new { message = "Logo department berubah. Silakan coba lagi." });
+        }
         department.LogoUrl = key;
-        department.UpdatedAt = DateTime.UtcNow;
-
-        await _db.SaveChangesAsync();
+        department.UpdatedAt = updatedAt;
+        if (!string.IsNullOrWhiteSpace(oldLogo))
+            await DeleteIfUnreferenced(oldLogo);
 
         return Ok(MapDepartment(department));
     }
@@ -231,12 +259,16 @@ public class DepartmentController(AppDbContext db, IStorageService storage, File
         if (string.IsNullOrWhiteSpace(department.LogoUrl))
             return BadRequest(new { message = "Tidak ada logo yang bisa dihapus" });
 
-        await _storage.DeleteFileAsync(department.LogoUrl);
-
+        var oldLogo = department.LogoUrl;
+        var updatedAt = DateTime.UtcNow;
+        var changed = await _db.Departments.Where(d => d.Id == id && d.LogoUrl == oldLogo)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(d => d.LogoUrl, (string?)null)
+                .SetProperty(d => d.UpdatedAt, updatedAt));
+        if (changed == 0)
+            return Conflict(new { message = "Logo department berubah. Silakan coba lagi." });
         department.LogoUrl = null;
-        department.UpdatedAt = DateTime.UtcNow;
-
-        await _db.SaveChangesAsync();
+        department.UpdatedAt = updatedAt;
+        await DeleteIfUnreferenced(oldLogo);
 
         return Ok(MapDepartment(department));
     }
@@ -250,12 +282,27 @@ public class DepartmentController(AppDbContext db, IStorageService storage, File
         if (department is null)
             return NotFound(new { message = "Department tidak ditemukan" });
 
-        if (!string.IsNullOrWhiteSpace(department.LogoUrl))
-            await _storage.DeleteFileAsync(department.LogoUrl);
-
+        var oldLogo = department.LogoUrl;
         _db.Departments.Remove(department);
         await _db.SaveChangesAsync();
+        if (!string.IsNullOrWhiteSpace(oldLogo))
+            await DeleteIfUnreferenced(oldLogo);
 
         return Ok(new { message = "Department berhasil dihapus" });
+    }
+
+    private async Task DeleteIfUnreferenced(string key)
+    {
+        if (await _db.Departments.AsNoTracking().AnyAsync(d => d.LogoUrl == key) ||
+            await _db.Users.AsNoTracking().AnyAsync(u => u.ProfilePhotoUrl == key) ||
+            await _db.EvidenceFiles.AsNoTracking().AnyAsync(e => e.StoragePath == key))
+            return;
+        await DeleteSafely(key);
+    }
+
+    private async Task DeleteSafely(string key)
+    {
+        try { await _storage.DeleteFileAsync(key); }
+        catch (Exception ex) { logger.LogWarning(ex, "Storage cleanup left an orphan department logo"); }
     }
 }

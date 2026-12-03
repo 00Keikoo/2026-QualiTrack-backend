@@ -11,6 +11,8 @@
     <Content Remove="QualiTrack.Tests/**" />
     <EmbeddedResource Remove="QualiTrack.Tests/**" />
     <None Remove="QualiTrack.Tests/**" />
+    <Content Remove=".env;.env.*;appsettings.Development.json;docs/**;graphify-out/**;Laporan/**;private-reports/**;publish/**;uploads/**" />
+    <None Remove=".env;.env.*;appsettings.Development.json;docs/**;graphify-out/**;Laporan/**;private-reports/**;publish/**;uploads/**" />
   </ItemGroup>
 
   <ItemGroup>

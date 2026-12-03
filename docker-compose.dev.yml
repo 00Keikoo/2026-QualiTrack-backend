@@ -5,14 +5,14 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_DB: qualitrack_dev
-      POSTGRES_USER: qualitrack_user
-      POSTGRES_PASSWORD: QualiTrack@2025!
+      POSTGRES_USER: ${POSTGRES_USER:-qualitrack_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
     volumes:
       - postgres_data_dev:/var/lib/postgresql/data
     networks:
       - qualitrack_dev_net
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U qualitrack_user -d qualitrack_dev"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d qualitrack_dev"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -26,8 +26,8 @@ services:
     environment:
       - ASPNETCORE_ENVIRONMENT=Development
       - ASPNETCORE_URLS=http://+:5144
-      - ConnectionStrings__Supabase=Host=db-dev;Port=5432;Database=qualitrack_dev;Username=qualitrack_user;Password=QualiTrack@2025!
-      - Jwt__Key=${JWT_SECRET}
+      - ConnectionStrings__Supabase=Host=db-dev;Port=5432;Database=qualitrack_dev;Username=${POSTGRES_USER:-qualitrack_user};Password=${POSTGRES_PASSWORD:?required}
+      - Jwt__Key=${JWT_SECRET:?required}
       - Jwt__Issuer=QualiTrack
       - Jwt__Audience=QualiTrack
     volumes:

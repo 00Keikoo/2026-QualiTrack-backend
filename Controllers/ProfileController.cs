@@ -18,19 +18,22 @@ public class ProfileController : ControllerBase
     private readonly AppDbContext _db;
     private readonly IStorageService _storageService;
     private readonly FileValidationService _fileValidation;
+    private readonly ILogger<ProfileController> _logger;
 
     public ProfileController(
         IKpiService kpiService,
         IRecentActivityService activityService,
         AppDbContext db,
         IStorageService storageService,
-        FileValidationService fileValidation)
+        FileValidationService fileValidation,
+        ILogger<ProfileController> logger)
     {
         _kpiService = kpiService;
         _activityService = activityService;
         _db = db;
         _storageService = storageService;
         _fileValidation = fileValidation;
+        _logger = logger;
     }
 
     [HttpGet]
@@ -149,22 +152,27 @@ public class ProfileController : ControllerBase
 
         var oldPhotoUrl = user.ProfilePhotoUrl;
         var photoUrl = await _storageService.UploadFileAsync(file);
-        user.ProfilePhotoUrl = photoUrl;
+        int changed;
         try
         {
-            await _db.SaveChangesAsync();
+            changed = await _db.Users.Where(u => u.Id == userId && u.ProfilePhotoUrl == oldPhotoUrl)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(u => u.ProfilePhotoUrl, photoUrl));
         }
         catch
         {
-            if (!string.IsNullOrEmpty(photoUrl))
-                await _storageService.DeleteFileAsync(photoUrl);
+            await DeleteNewPhotoSafely(photoUrl);
             throw;
+        }
+        if (changed == 0)
+        {
+            await DeleteNewPhotoSafely(photoUrl);
+            return Conflict(new { message = "Foto profil berubah. Silakan coba lagi." });
         }
 
         if (!string.IsNullOrEmpty(oldPhotoUrl))
-            await _storageService.DeleteFileAsync(oldPhotoUrl);
+            await DeleteIfUnreferenced(oldPhotoUrl);
 
-        return Ok(new { message = "Foto Profil berhasil di upload", url = user.ProfilePhotoUrl });
+        return Ok(new { message = "Foto Profil berhasil di upload", url = photoUrl });
     }
 
     [HttpDelete("photo")]
@@ -178,11 +186,29 @@ public class ProfileController : ControllerBase
         if (string.IsNullOrEmpty(user.ProfilePhotoUrl))
             return BadRequest(new { message = "Tidak ada foto profil yang bisa dihapus" });
 
-        await _storageService.DeleteFileAsync(user.ProfilePhotoUrl);
-
-        user.ProfilePhotoUrl = null;
-        await _db.SaveChangesAsync();
+        var oldPhotoUrl = user.ProfilePhotoUrl;
+        var changed = await _db.Users.Where(u => u.Id == userId && u.ProfilePhotoUrl == oldPhotoUrl)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(u => u.ProfilePhotoUrl, (string?)null));
+        if (changed == 0)
+            return Conflict(new { message = "Foto profil berubah. Silakan coba lagi." });
+        await DeleteIfUnreferenced(oldPhotoUrl);
 
         return Ok(new { message = "Foto profil berhasil dihapus" });
+    }
+
+    private async Task DeleteNewPhotoSafely(string key)
+    {
+        try { await _storageService.DeleteFileAsync(key); }
+        catch (Exception ex) { _logger.LogWarning(ex, "Profile photo upload compensation failed"); }
+    }
+
+    private async Task DeleteIfUnreferenced(string key)
+    {
+        var referenced = await _db.Users.AsNoTracking().AnyAsync(u => u.ProfilePhotoUrl == key) ||
+            await _db.Departments.AsNoTracking().AnyAsync(d => d.LogoUrl == key) ||
+            await _db.EvidenceFiles.AsNoTracking().AnyAsync(e => e.StoragePath == key);
+        if (referenced) return;
+        try { await _storageService.DeleteFileAsync(key); }
+        catch (Exception ex) { _logger.LogWarning(ex, "Committed profile photo update left an orphan file"); }
     }
 }

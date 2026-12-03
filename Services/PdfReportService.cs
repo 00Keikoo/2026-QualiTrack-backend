@@ -91,14 +91,18 @@ public class PdfReportService(
         try
         {
             // Cek storage type untuk determine strategy
-            if (storage is LocalStorageService)
+            if (storage is LocalStorageService local)
             {
-                // LocalStorageService: baca langsung dari disl
-                var fileName = Path.GetFileName(storagePath);
-                var localPath = Path.Combine(env.ContentRootPath, "uploads", fileName);
+                if (!local.TryResolvePath(storagePath, out var localPath))
+                {
+                    logger.LogWarning("Invalid local report image storage key");
+                    return null;
+                }
+
                 if (File.Exists(localPath))
                     return await File.ReadAllBytesAsync(localPath);
-                logger.LogWarning("Local file not found: {Path}", localPath);
+
+                logger.LogWarning("Local report image not found");
                 return null;
             }
             else

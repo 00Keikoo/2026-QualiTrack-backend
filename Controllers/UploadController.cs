@@ -15,7 +15,8 @@ namespace QualiTrack.Controllers;
 [Authorize]
 public class UploadController(AppDbContext db, 
     IStorageService storage, 
-    FileValidationService fileValidation) : ControllerBase
+    FileValidationService fileValidation,
+    ILogger<UploadController> logger) : ControllerBase
 {
     private readonly string[] _allowedTypes = ["image/jpeg", "image/png", "image/jpg", "application/pdf"];
     private const int MaxImageWidth = 1280;
@@ -27,6 +28,7 @@ public class UploadController(AppDbContext db,
     {
         var finding = await db.Findings.FindAsync(findingId);
         if (finding is null) return NotFound("Finding tidak ditemukan");
+        if (!await CanManageFindingAsync(finding)) return Forbid();
 
         var (isValid, errorMessage) = fileValidation.Validate(file);
         if (!isValid)
@@ -61,6 +63,9 @@ public class UploadController(AppDbContext db,
     {
         var action = await db.CAPAActions.FindAsync(actionId);
         if (action is null) return NotFound("CAPA Action tidak ditemukan");
+        var picId = await db.CAPAs.Where(c => c.Id == action.CapaId).Select(c => (Guid?)c.PicId).SingleOrDefaultAsync();
+        if (!User.IsInRole("AuditorInternal") && !CanManage(picId))
+            return Forbid();
 
         var (isValid, errorMessage) = fileValidation.Validate(file);
         if (!isValid)
@@ -154,11 +159,10 @@ public class UploadController(AppDbContext db,
         if (!canDelete)
             return Forbid();
 
-        if (!string.IsNullOrEmpty(evidence.StoragePath))
-            await storage.DeleteFileAsync(evidence.StoragePath);
-
         db.EvidenceFiles.Remove(evidence);
         await db.SaveChangesAsync();
+        if (!await IsReferencedAsync(evidence.StoragePath))
+            await DeleteAfterCommitAsync(evidence.StoragePath);
 
         return Ok(new { message = "File berhasil dihapus", fileId = fileId });
     }
@@ -169,6 +173,21 @@ public class UploadController(AppDbContext db,
     {
         var evidence = await db.EvidenceFiles.FindAsync(fileId);
         if (evidence is null) return NotFound(new { message = "File tidak ditemukan" });
+
+        if (User.IsInRole("Auditee") && evidence.CapaActionId.HasValue)
+        {
+            if (!Guid.TryParse(
+                User.FindFirst(ClaimTypes.NameIdentifier)?.Value,
+                out var userId))
+                return Forbid();
+
+            var allowed = await db.CAPAActions.AsNoTracking()
+                .AnyAsync(a => a.Id == evidence.CapaActionId.Value &&
+                    a.Capa != null && a.Capa.PicId == userId);
+
+            if (!allowed) return Forbid();
+        }
+
         return Ok(new
         {
             fileId = evidence.Id,
@@ -188,6 +207,9 @@ public class UploadController(AppDbContext db,
     {
         var response = await db.AuditResponses.FindAsync(responseId);
         if (response is null) return NotFound(new { message = "Response tidak ditemukan" });
+        var auditorId = await db.AuditSessions.Where(s => s.Id == response.SessionId)
+            .Select(s => (Guid?)s.Schedule.AuditorId).SingleOrDefaultAsync();
+        if (!CanManage(auditorId)) return Forbid();
 
         if (response.Answer != ResponseAnswer.Conform)
             return BadRequest(new { message = "Upload evidence hanya untuk jawaban PASS" });
@@ -252,8 +274,51 @@ public class UploadController(AppDbContext db,
         }
         catch
         {
-            await storage.DeleteFileAsync(key);
+            try { await storage.DeleteFileAsync(key); }
+            catch (Exception ex) { logger.LogWarning(ex, "Evidence upload compensation failed for {EvidenceId}", evidence.Id); }
             throw;
         }
+    }
+
+    private async Task<bool> CanManageFindingAsync(Finding finding)
+    {
+        if (User.IsInRole("Admin") || User.IsInRole("QualityManager"))
+            return true;
+
+        if (!Guid.TryParse(
+            User.FindFirst(ClaimTypes.NameIdentifier)?.Value,
+            out var userId))
+            return false;
+
+        if (User.IsInRole("AuditorInternal"))
+        {
+            if (!finding.SessionId.HasValue)
+                return true;
+
+            return await db.AuditSessions.AsNoTracking()
+                .AnyAsync(s => s.Id == finding.SessionId.Value &&
+                    s.Schedule.AuditorId == userId);
+        }
+
+        return User.IsInRole("Auditee") &&
+            finding.ReporterId == userId;
+    }
+
+    private bool CanManage(Guid? ownerId)
+    {
+        var role = User.FindFirst(ClaimTypes.Role)?.Value;
+        if (role is "Admin" or "QualityManager") return true;
+        return ownerId.HasValue && Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var id) && ownerId == id;
+    }
+
+    private async Task<bool> IsReferencedAsync(string key) =>
+        await db.EvidenceFiles.AsNoTracking().AnyAsync(e => e.StoragePath == key) ||
+        await db.Users.AsNoTracking().AnyAsync(u => u.ProfilePhotoUrl == key) ||
+        await db.Departments.AsNoTracking().AnyAsync(d => d.LogoUrl == key);
+
+    private async Task DeleteAfterCommitAsync(string key)
+    {
+        try { await storage.DeleteFileAsync(key); }
+        catch (Exception ex) { logger.LogWarning(ex, "Committed evidence deletion left an orphan file"); }
     }
 }
