@@ -40,10 +40,29 @@ public class FileValidationService
             return (false, $"Ekstensi file tidak diizinkan. Gunakan: {string.Join(", ", AllowedExtensions)}.");
         
         // Validasi magic bytes untuk prevent spoofing
-        if (!ValidateMagicBytes(file, extension))
+        if (!ValidateMagicBytes(file, extension) ||
+            (!extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase) && !ValidateImageHeader(file, extension)))
             return (false, "File tidak sesuai dengan tipe yang dideklarasikan.");
         
         return (true, string.Empty);
+    }
+
+    private static bool ValidateImageHeader(IFormFile file, string extension)
+    {
+        try
+        {
+            using var stream = file.OpenReadStream();
+            using var codec = SkiaSharp.SKCodec.Create(stream);
+            var expectedFormat = extension.Equals(".png", StringComparison.OrdinalIgnoreCase)
+                ? SkiaSharp.SKEncodedImageFormat.Png
+                : SkiaSharp.SKEncodedImageFormat.Jpeg;
+            return codec != null && codec.EncodedFormat == expectedFormat
+                && codec.Info.Width > 0 && codec.Info.Height > 0;
+        }
+        catch
+        {
+            return false;
+        }
     }
     
     public static string GenerateUniqueFileName(string originalFileName)

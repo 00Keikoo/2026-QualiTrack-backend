@@ -46,7 +46,7 @@ public class SpcController(AppDbContext db) : ControllerBase
         List<double> data;
         try
         {
-            data = await ParseExcelAsync(file);
+            data = ParseExcel(file);
         }
         catch (Exception ex)
         {
@@ -258,15 +258,13 @@ public class SpcController(AppDbContext db) : ControllerBase
         });
     }
 
-    private async Task<List<double>> ParseExcelAsync(IFormFile file)
+    private static List<double> ParseExcel(IFormFile file)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
         var data = new List<double>();
 
-        using var stream = new MemoryStream();
-        await file.CopyToAsync(stream);
-        stream.Position = 0;
+        using var stream = file.OpenReadStream();
 
         using var reader = ExcelReaderFactory.CreateReader(stream);
         var dataSet = reader.AsDataSet(new ExcelDataSetConfiguration
