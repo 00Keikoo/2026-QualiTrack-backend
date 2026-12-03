@@ -267,31 +267,27 @@ public class SpcController(AppDbContext db) : ControllerBase
         using var stream = file.OpenReadStream();
 
         using var reader = ExcelReaderFactory.CreateReader(stream);
-        var dataSet = reader.AsDataSet(new ExcelDataSetConfiguration
-        {
-            ConfigureDataTable = _ => new ExcelDataTableConfiguration
-            {
-                UseHeaderRow = true
-            }
-        });
-
-        if (dataSet.Tables.Count == 0)
+        if (reader.ResultsCount == 0)
             throw new Exception("File Excel kosong");
 
-        var table = dataSet.Tables[0];
-
-        var valueCol = table.Columns
-            .Cast<System.Data.DataColumn>()
-            .FirstOrDefault(c => c.ColumnName.Trim()
-                .Equals("Value", StringComparison.OrdinalIgnoreCase));
-
-        int colIndex = valueCol?.Ordinal ?? table.Columns.Count - 1;
-
-        foreach (System.Data.DataRow row in table.Rows)
+        var colIndex = reader.FieldCount - 1;
+        if (reader.Read())
         {
-            var cell = row[colIndex];
-            if (cell == null || cell == DBNull.Value) continue;
+            for (var i = 0; i < reader.FieldCount; i++)
+            {
+                if (reader.GetValue(i)?.ToString()?.Trim()
+                    .Equals("Value", StringComparison.OrdinalIgnoreCase) == true)
+                {
+                    colIndex = i;
+                    break;
+                }
+            }
+        }
 
+        while (reader.Read())
+        {
+            var cell = reader.GetValue(colIndex);
+            if (cell == null || cell == DBNull.Value) continue;
             if (cell is double d)
                 data.Add(d);
             else if (double.TryParse(cell.ToString(),

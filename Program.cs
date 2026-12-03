@@ -69,12 +69,13 @@ if (!isTestEnvironment)
 var connectionString = builder.Configuration.GetConnectionString("Supabase")
     ?? throw new InvalidOperationException("Connection string 'Supabase' not found.");
 
-builder.Services.AddDbContext<AppDbContext>(opt =>
+builder.Services.AddDbContextPool<AppDbContext>(opt =>
     opt.UseNpgsql(connectionString, npgsqlOptions =>
     {
         npgsqlOptions.CommandTimeout(30);
     })
-    .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.PendingModelChangesWarning)));
+    .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.PendingModelChangesWarning)),
+    poolSize: 32);
 
 // JWT AUTH
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -220,11 +221,11 @@ app.UseCors("AllowFrontend");
 // Stopwatch middleware
 app.Use(async (context, next) =>
 {
-    var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+    var startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
     await next();
-    stopwatch.Stop();
 
-    var elapsed = stopwatch.ElapsedMilliseconds;
+    var elapsed = (long)System.Diagnostics.Stopwatch
+        .GetElapsedTime(startedAt).TotalMilliseconds;
     var path = context.Request.Path;
     var method = context.Request.Method;
     var statusCode = context.Response.StatusCode;
