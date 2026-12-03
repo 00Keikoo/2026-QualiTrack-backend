@@ -46,8 +46,7 @@ public class UploadController(AppDbContext db,
             FindingId = findingId
         };
 
-        db.EvidenceFiles.Add(evidence);
-        await db.SaveChangesAsync();
+        await SaveEvidenceAsync(evidence, key);
 
         return Ok(new
         {
@@ -81,8 +80,7 @@ public class UploadController(AppDbContext db,
             CapaActionId = actionId
         };
 
-        db.EvidenceFiles.Add(evidence);
-        await db.SaveChangesAsync();
+        await SaveEvidenceAsync(evidence, key);
 
         return Ok(new
         {
@@ -212,8 +210,7 @@ public class UploadController(AppDbContext db,
             AuditResponseId = responseId
         };
 
-        db.EvidenceFiles.Add(evidence);
-        await db.SaveChangesAsync();
+        await SaveEvidenceAsync(evidence, key);
 
         return Ok(new
         {
@@ -244,5 +241,19 @@ public class UploadController(AppDbContext db,
             fileName = e.FileName,
             url = storage.GetPresignedUrl(e.StoragePath)
         }).ToList());
+    }
+
+    private async Task SaveEvidenceAsync(EvidenceFile evidence, string key)
+    {
+        db.EvidenceFiles.Add(evidence);
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        catch
+        {
+            await storage.DeleteFileAsync(key);
+            throw;
+        }
     }
 }

@@ -9,3 +9,8 @@ uploads
 *.log
 *.user
 *.suo
+QualiTrack.Tests/
+publish/
+graphify-out/
+Laporan/
+private-reports/

@@ -10,8 +10,13 @@ using System.Threading.RateLimiting;
 using DotNetEnv;
 using Microsoft.AspNetCore.RateLimiting;
 
-Env.Load();
-Env.TraversePath().Load();
+var isTestEnvironment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") == "Test";
+
+if (!isTestEnvironment)
+{
+    Env.Load();
+    Env.TraversePath().Load();
+}
 
 AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
 QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
@@ -19,57 +24,58 @@ QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
 var builder = WebApplication.CreateBuilder(args);
 
 // Override JWT config dari environment variable
-var jwtKey = Environment.GetEnvironmentVariable("JWT_SECRET");
-if (!string.IsNullOrEmpty(jwtKey))
+if (!isTestEnvironment)
 {
-    builder.Configuration["Jwt:Key"] = jwtKey;
-}
-
-// Override Email config dari environment variable
-var oauthPw = Environment.GetEnvironmentVariable("OAUTH_PW");
-if (!string.IsNullOrEmpty(oauthPw))
-{
-    builder.Configuration["Email:Password"] = oauthPw;
-}
-
-// Override connection string dari environment variable
-var postgresDb = Environment.GetEnvironmentVariable("POSTGRES_DB");
-var postgresUser = Environment.GetEnvironmentVariable("POSTGRES_USER");
-var postgresPassword = Environment.GetEnvironmentVariable("POSTGRES_PASSWORD");
-var postgresHost = Environment.GetEnvironmentVariable("POSTGRES_HOST");
-var postgresPort = Environment.GetEnvironmentVariable("POSTGRES_PORT");
-
-if (!string.IsNullOrEmpty(postgresDb) && !string.IsNullOrEmpty(postgresUser)
-&& !string.IsNullOrEmpty(postgresPassword))
-{
-    var connectionBuilder = new Npgsql.NpgsqlConnectionStringBuilder(builder.Configuration.GetConnectionString("Supabase"))
+    var jwtKey = Environment.GetEnvironmentVariable("JWT_SECRET");
+    if (!string.IsNullOrEmpty(jwtKey))
     {
-        Database = postgresDb,
-        Username = postgresUser,
-        Password = postgresPassword
-    };
-    if (!string.IsNullOrWhiteSpace(postgresHost))
-        connectionBuilder.Host = postgresHost;
-    if (!string.IsNullOrWhiteSpace(postgresPort))
-    {
-        if (!int.TryParse(postgresPort, out var port) || port is < 1 or > 65535)
-            throw new InvalidOperationException("POSTGRES_PORT harus berupa angka antara 1 dan 65535.");
-        connectionBuilder.Port = port;
+        builder.Configuration["Jwt:Key"] = jwtKey;
     }
-    builder.Configuration["ConnectionStrings:Supabase"] = connectionBuilder.ConnectionString;
 
+    var oauthPw = Environment.GetEnvironmentVariable("OAUTH_PW");
+    if (!string.IsNullOrEmpty(oauthPw))
+    {
+        builder.Configuration["Email:Password"] = oauthPw;
+    }
+
+    var postgresDb = Environment.GetEnvironmentVariable("POSTGRES_DB");
+    var postgresUser = Environment.GetEnvironmentVariable("POSTGRES_USER");
+    var postgresPassword = Environment.GetEnvironmentVariable("POSTGRES_PASSWORD");
+    var postgresHost = Environment.GetEnvironmentVariable("POSTGRES_HOST");
+    var postgresPort = Environment.GetEnvironmentVariable("POSTGRES_PORT");
+
+    if (!string.IsNullOrEmpty(postgresDb) && !string.IsNullOrEmpty(postgresUser)
+    && !string.IsNullOrEmpty(postgresPassword))
+    {
+        var connectionBuilder = new Npgsql.NpgsqlConnectionStringBuilder(builder.Configuration.GetConnectionString("Supabase"))
+        {
+            Database = postgresDb,
+            Username = postgresUser,
+            Password = postgresPassword
+        };
+        if (!string.IsNullOrWhiteSpace(postgresHost))
+            connectionBuilder.Host = postgresHost;
+        if (!string.IsNullOrWhiteSpace(postgresPort))
+        {
+            if (!int.TryParse(postgresPort, out var port) || port is < 1 or > 65535)
+                throw new InvalidOperationException("POSTGRES_PORT harus berupa angka antara 1 dan 65535.");
+            connectionBuilder.Port = port;
+        }
+        builder.Configuration["ConnectionStrings:Supabase"] = connectionBuilder.ConnectionString;
+    }
 }
 
 //DATABASE
 var connectionString = builder.Configuration.GetConnectionString("Supabase")
     ?? throw new InvalidOperationException("Connection string 'Supabase' not found.");
 
-builder.Services.AddDbContext<AppDbContext>(opt =>
+builder.Services.AddDbContextPool<AppDbContext>(opt =>
     opt.UseNpgsql(connectionString, npgsqlOptions =>
     {
         npgsqlOptions.CommandTimeout(30);
     })
-    .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.PendingModelChangesWarning)));
+    .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.PendingModelChangesWarning)),
+    poolSize: 32);
 
 // JWT AUTH
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -174,9 +180,9 @@ builder.Services.AddRateLimiter(options =>
 
 var app = builder.Build();
 
-// Seed data checklist template
-using (var scope = app.Services.CreateScope())
+if (!isTestEnvironment)
 {
+    using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
     var pending = db.Database.GetPendingMigrations().ToArray();
@@ -188,7 +194,6 @@ using (var scope = app.Services.CreateScope())
     Console.WriteLine("MigrateAsync done");
 
     await DbSeeder.SeedAsync(db);
-
 }
 
 if (app.Environment.IsDevelopment())
@@ -197,14 +202,17 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
-var uploadsPath = Path.Combine(app.Environment.ContentRootPath, "uploads");
-Directory.CreateDirectory(uploadsPath);
-
-app.UseStaticFiles(new StaticFileOptions
+if (!isTestEnvironment)
 {
-    FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(uploadsPath),
-    RequestPath = "/uploads"
-});
+    var uploadsPath = Path.Combine(app.Environment.ContentRootPath, "uploads");
+    Directory.CreateDirectory(uploadsPath);
+
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(uploadsPath),
+        RequestPath = "/uploads"
+    });
+}
 
 app.UseStaticFiles();
 app.UseResponseCompression();
@@ -213,11 +221,11 @@ app.UseCors("AllowFrontend");
 // Stopwatch middleware
 app.Use(async (context, next) =>
 {
-    var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+    var startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
     await next();
-    stopwatch.Stop();
 
-    var elapsed = stopwatch.ElapsedMilliseconds;
+    var elapsed = (long)System.Diagnostics.Stopwatch
+        .GetElapsedTime(startedAt).TotalMilliseconds;
     var path = context.Request.Path;
     var method = context.Request.Method;
     var statusCode = context.Response.StatusCode;
@@ -229,26 +237,10 @@ app.Use(async (context, next) =>
         Console.WriteLine($"[SLOW] ⚠️ {method} {path} lambat: {elapsed}ms");
 });
 
-// Size middleware
-app.Use(async (context, next) =>
-{
-    var originalBody = context.Response.Body;
-    using var memStream = new MemoryStream();
-    context.Response.Body = memStream;
-    await next();
-    var responseSize = memStream.Length;
-    memStream.Position = 0;
-    await memStream.CopyToAsync(originalBody);
-    context.Response.Body = originalBody;
-    var path = context.Request.Path;
-    var sizeKb = responseSize / 1024.0;
-    Console.WriteLine($"[SIZE] {path} → {sizeKb:F2} KB");
-    if (responseSize > 1_000_000)
-        Console.WriteLine($"[BIG] ⚠️ {path} payload besar: {sizeKb:F2} KB");
-});
-
 app.UseAuthentication();
 app.UseRateLimiter();
 app.UseAuthorization();
 app.MapControllers();
 app.Run();
+
+public partial class Program { }

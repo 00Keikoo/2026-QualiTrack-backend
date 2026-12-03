@@ -1,0 +1,48 @@
+name: Integration Tests
+
+on:
+  push:
+    branches: [ main, develop, feat/* ]
+  pull_request:
+    branches: [ main, develop ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore QualiTrack.sln
+
+      - name: Build solution (Release)
+        run: dotnet build QualiTrack.sln --configuration Release --no-restore -warnaserror:MSB3277
+
+      - name: Pull isolated PostgreSQL image
+        run: docker pull postgres:16-alpine
+
+      - name: Run automated tests
+        run: bash run-integration-tests.sh
+
+      - name: Verify production publish
+        run: dotnet publish QualiTrack.csproj --configuration Release --output ./publish --no-restore
+
+      - name: Verify test exclusion from publish
+        run: |
+          if [ -d "./publish/QualiTrack.Tests" ]; then
+            echo "ERROR: Test project included in publish output"
+            exit 1
+          fi
+          if ls ./publish/*.Tests.dll 2>/dev/null; then
+            echo "ERROR: Test assemblies included in publish output"
+            exit 1
+          fi
+          echo "Test exclusion verified"

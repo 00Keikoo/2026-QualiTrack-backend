@@ -110,15 +110,14 @@ public class PdfReportService(
                 if (response.IsSuccessStatusCode)
                     return await response.Content.ReadAsByteArrayAsync();
                 
-                logger.LogWarning("Failed to download from S3: {Url}, Status: {StatusCode}",
-                    url, response.StatusCode);
+                logger.LogWarning("Failed to download report image: {StatusCode}", response.StatusCode);
                 
                 return null;
             }
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Exception while fetching image from {StoragePath}", storagePath);
+            logger.LogWarning("Exception while fetching report image: {ExceptionType}", ex.GetType().Name);
             return null;
         }
     }

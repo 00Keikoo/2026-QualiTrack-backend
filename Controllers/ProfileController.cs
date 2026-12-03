@@ -17,17 +17,20 @@ public class ProfileController : ControllerBase
     private readonly IRecentActivityService _activityService;
     private readonly AppDbContext _db;
     private readonly IStorageService _storageService;
+    private readonly FileValidationService _fileValidation;
 
     public ProfileController(
         IKpiService kpiService,
         IRecentActivityService activityService,
         AppDbContext db,
-        IStorageService storageService)
+        IStorageService storageService,
+        FileValidationService fileValidation)
     {
         _kpiService = kpiService;
         _activityService = activityService;
         _db = db;
         _storageService = storageService;
+        _fileValidation = fileValidation;
     }
 
     [HttpGet]
@@ -135,19 +138,31 @@ public class ProfileController : ControllerBase
         if (string.IsNullOrEmpty(extension) || !allowedExtensions.Contains(extension))
             return BadRequest(new { message = "Ekstensi file tidak valid"});
 
+        var (isValid, validationError) = _fileValidation.Validate(file);
+        if (!isValid)
+            return BadRequest(new { message = validationError });
+
         var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
         var user = await _db.Users.FindAsync(userId);
         if (user is null)
             return NotFound(new { message = "User tidak ditemukan" });
 
-        if (!string.IsNullOrEmpty(user.ProfilePhotoUrl))
-        {
-            await _storageService.DeleteFileAsync(user.ProfilePhotoUrl);
-        }
-
+        var oldPhotoUrl = user.ProfilePhotoUrl;
         var photoUrl = await _storageService.UploadFileAsync(file);
         user.ProfilePhotoUrl = photoUrl;
-        await _db.SaveChangesAsync();
+        try
+        {
+            await _db.SaveChangesAsync();
+        }
+        catch
+        {
+            if (!string.IsNullOrEmpty(photoUrl))
+                await _storageService.DeleteFileAsync(photoUrl);
+            throw;
+        }
+
+        if (!string.IsNullOrEmpty(oldPhotoUrl))
+            await _storageService.DeleteFileAsync(oldPhotoUrl);
 
         return Ok(new { message = "Foto Profil berhasil di upload", url = user.ProfilePhotoUrl });
     }
